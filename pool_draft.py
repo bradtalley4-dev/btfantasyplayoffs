@@ -16,13 +16,55 @@ def rows(path,required):
         r=csv.DictReader(f)
         if not required<=set(r.fieldnames or []): raise ValueError('Missing columns: '+', '.join(sorted(required-set(r.fieldnames or []))))
         return list(r)
-def draft(season,week,schedule,rosters,bye_teams=()):
-    games=[r for r in rows(schedule,{'season','game_type','away_team','home_team'}) if r['season']==str(season) and r['game_type']=='WC']
-    wc=[canonical(r[k]) for r in games for k in ('away_team','home_team')]
-    # Bye teams cannot be inferred from Wild Card games alone. Use explicit DIV matchups only when both bye teams are identifiable.
-    div=[r for r in rows(schedule,{'season','game_type','away_team','home_team'}) if r['season']==str(season) and r['game_type']=='DIV']
-    teams=set(wc)|{canonical(r[k]) for r in div for k in ('away_team','home_team')}|{canonical(t) for t in bye_teams}
-    if len(games)!=6 or len(set(wc))!=12 or len(teams)!=14 or len(teams&AFC)!=7 or len(teams&NFC)!=7: raise ValueError('Incomplete playoff field: need confirmed bye teams and six Wild Card games')
+def confirmed_seeds(season, path):
+    """Explicit confirmed playoff seed snapshot, not projected standings."""
+    result={}
+    for r in rows(path, {'season','conference','seed','team'}):
+        if r['season']!=str(season): continue
+        c=r['conference'].strip().upper(); t=canonical(r['team'])
+        if c not in ('AFC','NFC') or t not in (AFC if c=='AFC' else NFC):
+            raise ValueError('Invalid seed conference or team')
+        n=int(r['seed']); key=(c,n)
+        if not 1<=n<=7 or key in result or t in result.values():
+            raise ValueError('Duplicate or invalid playoff seed')
+        result[key]=t
+    if len(result)!=14: raise ValueError('Need all 14 confirmed playoff seeds')
+    return result
+
+def playoff_field(season,schedule,bye_teams=(), *, seeds_path=None):
+    games=rows(schedule,{'season','game_type','away_team','home_team'})
+    def matchups(kind):
+        return [(canonical(r['away_team']),canonical(r['home_team'])) for r in games if r['season']==str(season) and r['game_type']==kind]
+    wc=matchups('WC'); div=matchups('DIV')
+    def valid_pair(pair):
+        a,b=pair
+        return a!=b and any(a in c and b in c for c in (AFC,NFC))
+    wild={t for pair in wc for t in pair}
+    if len(wc)!=6 or len(wild)!=12 or not all(map(valid_pair,wc)) or len(wild&AFC)!=6 or len(wild&NFC)!=6:
+        raise ValueError('Need six confirmed Wild Card games, three per conference')
+    manual=set(map(canonical,bye_teams))
+    if bye_teams and (len(bye_teams)!=2 or len(manual&AFC)!=1 or len(manual&NFC)!=1 or manual&wild):
+        raise ValueError('Bye teams must be one non-Wild Card team per conference')
+    if any(not valid_pair(pair) for pair in div):
+        raise ValueError('Invalid divisional matchup; check schedule source')
+    inferred={t for pair in div for t in pair}-wild
+    if len(inferred&AFC)>1 or len(inferred&NFC)>1 or (manual and not inferred<=manual):
+        raise ValueError('Conflicting bye teams in schedule and commissioner input')
+    seeded=set()
+    if seeds_path is not None:
+        seeds=confirmed_seeds(season,seeds_path)
+        seeded={seeds[c,1] for c in ('AFC','NFC')}
+        expected={(seeds[c,a],seeds[c,h]) for c in ('AFC','NFC') for a,h in ((7,2),(6,3),(5,4))}
+        if set(wc)!=expected or not inferred<=seeded or (manual and manual!=seeded):
+            raise ValueError('Confirmed seeds conflict with schedule or manual byes')
+    bye=manual or seeded or inferred
+    if len(bye&AFC)!=1 or len(bye&NFC)!=1:
+        raise ValueError('Bye teams not yet identifiable from schedule; supply both confirmed bye teams')
+    return dict(teams=sorted(wild|bye),bye_teams={'AFC':next(iter(bye&AFC)),'NFC':next(iter(bye&NFC))},bye_source='commissioner' if manual else 'confirmed seeds' if seeded else 'divisional schedule')
+
+def draft(season,week,schedule,rosters,bye_teams=(), *, seeds_path=None):
+    field=playoff_field(season,schedule,bye_teams,seeds_path=seeds_path)
+    teams=set(field['teams'])
     players={}; conflicts=set(); warnings=[]
     for r in rows(rosters,{'season','week','team','gsis_id','full_name','position','status'}):
         if r['season']!=str(season) or r['week']!=str(week): continue
@@ -40,12 +82,12 @@ def draft(season,week,schedule,rosters,bye_teams=()):
     for t in sorted(teams):
         for group in (OFF,DEF):
             if not any(p['team']==t and p['pos'] in group for p in players.values()): warnings.append({'team':t,'reason':'Missing eligible offense or defense'})
-    return dict(season=str(season),week=week,teams=sorted(teams),players=sorted(players.values(),key=lambda p:(p['team'],p['pos'],p['name'],p['id'])),warnings=warnings,approved=False)
+    return dict(season=str(season),week=week,teams=sorted(teams),players=sorted(players.values(),key=lambda p:(p['team'],p['pos'],p['name'],p['id'])),warnings=warnings,approved=False,bye_teams=field["bye_teams"],bye_source=field["bye_source"])
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('season');p.add_argument('week',type=int);p.add_argument('schedule');p.add_argument('rosters');p.add_argument('--bye',nargs=2,default=[]);a=p.parse_args();print(json.dumps(draft(a.season,a.week,a.schedule,a.rosters,a.bye),indent=2))
 
 
-def download_draft(season, week, bye_teams=(), *, schedule_provider=None, roster_provider=None, stats_provider=None):
+def download_draft(season, week, bye_teams=(), *, schedule_provider=None, roster_provider=None, stats_provider=None, seeds_provider=None):
     """Fetch fixed upstream URLs; injectable providers for offline tests."""
     from updates import HTTPSProvider
     from pathlib import Path
@@ -61,7 +103,10 @@ def download_draft(season, week, bye_teams=(), *, schedule_provider=None, roster
     with tempfile.TemporaryDirectory() as tmp:
         s,r=Path(tmp)/'schedule.csv',Path(tmp)/'rosters.csv'
         schedule_provider.fetch(s); roster_provider.fetch(r)
-        result=draft(season,week,s,r,bye_teams)
+        seeds=None
+        if seeds_provider is not None:
+            seeds=Path(tmp)/"seeds.csv"; seeds_provider.fetch(seeds)
+        result=draft(season,week,s,r,bye_teams,seeds_path=seeds)
         if not result['players']: raise ValueError('No eligible players in selected roster snapshot')
         if stats_provider is not None:
             from pool_stats import enrich

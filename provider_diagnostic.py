@@ -1,0 +1,63 @@
+"""Read-only comparison of normalized provider snapshots against nflverse."""
+import argparse,csv,json
+from collections import Counter
+from decimal import Decimal
+from scoring import BASE,RULES
+from pool_draft import POSITIONS, EXCLUDED
+from identity import canonical
+
+def normalize_position(value):
+    return POSITIONS.get(str(value or "").strip().upper())
+
+def number(v):
+    if v is None or v=='': return None
+    if isinstance(v,bool): raise ValueError('Boolean statistic')
+    d=Decimal(str(v))
+    if not d.is_finite(): raise ValueError('Nonfinite statistic')
+    return d
+
+def reference(path,season):
+    rows={}
+    with open(path,encoding='utf-8-sig',newline='') as f:
+        for r in csv.DictReader(f):
+            if r['season']!=str(season) or r['season_type']!='POST': continue
+            key=(r['game_id'],r['player_id'])
+            if key in rows: raise ValueError('Duplicate reference row')
+            rows[key]=r
+    if not rows: raise ValueError('No reference records')
+    return rows
+
+def compare(ref, snapshots, approved_positions=None):
+    approved_positions=approved_positions or {}
+    seen=set(); matched=set(); counts=Counter(); categories={k:Counter() for k in BASE}; differences=[]; unmatched=[]
+    for s in snapshots:
+        key=(s['game_id'],s['player_id'])
+        if key in seen: raise ValueError('Duplicate provider row')
+        seen.add(key)
+        r=ref.get(key)
+        if not r or canonical(s['team'])!=canonical(r['team']):
+            unmatched.append(key); continue
+        matched.add(key); counts['matched']+=1
+        raw=r.get('position',s.get('position')); pos=normalize_position(approved_positions.get(key[1],raw)); rules=RULES.get(pos);
+        if not rules and str(raw).strip().upper() in EXCLUDED and key[1] not in approved_positions: counts['ineligible_position']+=1
+        if normalize_position(s.get('position'))!=pos: counts['position_disagreement']+=1
+        delta=Decimal(0); complete=True; changes={}
+        for k in BASE:
+            a=number(r[k]); b=number(s['stats'].get(k))
+            if a is None or b is None:
+                categories[k]['unavailable']+=1; complete=False; continue
+            if a==b: categories[k]['equal']+=1
+            else:
+                categories[k]['different']+=1; changes[k]={'reference':str(a),'provider':str(b)}
+            if rules: delta+=(b-a)*Decimal(str(rules[k]))
+        if not complete: counts['incomplete']+=1
+        if not rules: counts['unknown_scoring_position']+=1
+        if changes or not complete or not rules:
+            differences.append(dict(game_id=key[0],player_id=key[1],changes=changes,complete=complete,point_delta=str(delta) if complete and rules else None))
+    return dict(reference_records=len(ref),provider_records=len(seen),counts=dict(counts),categories={k:dict(v) for k,v in categories.items()},unmatched=unmatched,reference_only=sorted(set(ref)-matched),differences=differences,provider_accuracy_verified=False)
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('reference_csv'); p.add_argument('season'); p.add_argument('snapshots_json'); a=p.parse_args()
+    with open(a.snapshots_json) as f: snapshots=json.load(f)
+    print(json.dumps(compare(reference(a.reference_csv,a.season),snapshots),indent=2))
+if __name__=='__main__': main()

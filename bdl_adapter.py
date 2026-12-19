@@ -1,0 +1,88 @@
+"""Read-only experimental BALLDONTLIE adapter; never writes competition data."""
+import os,json,time,urllib.request,urllib.parse,urllib.error
+from decimal import Decimal
+from provider_diagnostic import number
+from scoring import BASE
+
+FIELDS=dict(passing_yards='passing_yards',passing_tds='passing_touchdowns',passing_interceptions='passing_interceptions',carries='rushing_attempts',rushing_yards='rushing_yards',rushing_tds='rushing_touchdowns',receptions='receptions',receiving_yards='receiving_yards',receiving_tds='receiving_touchdowns',fumbles_lost_total='fumbles_lost',def_tackles_solo='solo_tackles',def_sacks='defensive_sacks',def_tackles_for_loss='tackles_for_loss',def_qb_hits='qb_hits',def_pass_defended='passes_defended',def_interceptions='defensive_interceptions',kickoff_return_yards='kick_return_yards',punt_return_yards='punt_return_yards')
+
+def normalize(row):
+    stats=dict.fromkeys(BASE)
+    for target,source in FIELDS.items():
+        v=number(row.get(source)); stats[target]=str(v) if v is not None else None
+    # Do not infer ambiguous recovery or touchdown categories.
+    total=number(row.get('total_tackles')); solo=number(row.get('solo_tackles'))
+    if total is not None and solo is not None and total>=solo>=0:
+        stats['def_tackle_assists']=str(total-solo)
+    return dict(player_id=str(row['player']['id']),game_id=str(row['game']['id']),team=row['team']['abbreviation'],position=row['player'].get('position'),player_name=' '.join(str(row['player'].get(k) or '') for k in ('first_name','last_name')).strip(),stats=stats)
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs): return None
+
+class Client:
+    def __init__(self,key=None,rpm=5,opener=None,sleep=time.sleep,clock=time.monotonic):
+        self.key=key or os.environ.get('BT_BDL_API_KEY')
+        if not self.key: raise ValueError('Missing BT_BDL_API_KEY')
+        if not 1<=rpm<=60: raise ValueError('Invalid request limit')
+        self.interval=60/rpm; self.last=None; self.sleep=sleep; self.clock=clock
+        self.opener=opener or urllib.request.build_opener(NoRedirect()).open
+    def page(self,params,endpoint="stats"):
+        if endpoint not in ('stats','games'): raise ValueError('Invalid endpoint')
+        url='https://api.balldontlie.io/nfl/v1/'+endpoint+'?'+urllib.parse.urlencode(params,doseq=True)
+        for attempt in range(3):
+            if self.last is not None: self.sleep(max(0,self.interval-(self.clock()-self.last)))
+            self.last=self.clock()
+            try:
+                with self.opener(urllib.request.Request(url,headers={'Authorization':self.key,'Accept':'application/json'}),timeout=25) as response:
+                    raw=response.read(8_000_001)
+                    if len(raw)>8_000_000: raise ValueError('Response too large')
+                    result=json.loads(raw)
+                    if not isinstance(result.get('data'),list) or not isinstance(result.get('meta'),dict): raise ValueError('Unexpected response schema')
+                    return result
+            except urllib.error.HTTPError as e:
+                if e.code not in (429,500,502,503,504) or attempt==2: raise RuntimeError(f'Provider HTTP {e.code}') from None
+                try: delay=float(e.headers.get('Retry-After',0))
+                except (TypeError,ValueError): delay=0
+                if delay>120: raise RuntimeError('Provider requested extended retry delay') from None
+                self.sleep(max(2**attempt,delay))
+            except (urllib.error.URLError,TimeoutError):
+                if attempt==2: raise RuntimeError('Provider connection failed') from None
+                self.sleep(2**attempt)
+    def find_game(self, reference_game):
+        from identity import canonical
+        year,week,away,home=reference_game.split('_')
+        params={'seasons[]':[year],'postseason':'true','per_page':100}
+        seen=set(); matches=[]
+        for _ in range(100):
+            page=self.page(params,'games')
+            for row in page['data']:
+                if str(row.get('season'))!=year or row.get('postseason') is not True: continue
+                if canonical(row['visitor_team']['abbreviation'])==canonical(away) and canonical(row['home_team']['abbreviation'])==canonical(home):
+                    matches.append(str(row['id']))
+            cursor=page['meta'].get('next_cursor')
+            if cursor is None: break
+            if not isinstance(cursor,(int,str)) or cursor in seen: raise ValueError('Invalid game pagination cursor')
+            seen.add(cursor); params['cursor']=cursor
+        else: raise ValueError('Game pagination limit exceeded')
+        if len(matches)!=1 or not matches[0].isdigit(): raise ValueError('No unique postseason game match; enter reviewed provider game ID')
+        return matches[0]
+
+    def game_stats(self,game_id):
+        if not str(game_id).isdigit(): raise ValueError('Invalid provider game ID')
+        params={'game_ids[]':[str(game_id)],'per_page':100}; seen=set(); rows=[]; keys=set()
+        for _ in range(100):
+            page=self.page(params)
+            for raw in page['data']:
+                row=normalize(raw); key=(row['game_id'],row['player_id'])
+                if row['game_id']!=str(game_id) or key in keys: raise ValueError('Unexpected game or duplicate player record')
+                keys.add(key); rows.append(row)
+            cursor=page['meta'].get('next_cursor')
+            if cursor is None: return rows
+            if not isinstance(cursor,(int,str)) or cursor in seen: raise ValueError('Invalid pagination cursor')
+            seen.add(cursor); params['cursor']=cursor
+        raise ValueError('Pagination limit exceeded')
+
+if __name__=='__main__':
+    import argparse
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('game_id'); p.add_argument('--rpm',type=int,default=5); a=p.parse_args()
+    print(json.dumps(Client(rpm=a.rpm).game_stats(a.game_id),indent=2))

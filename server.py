@@ -113,7 +113,9 @@ class Handler(BaseHTTPRequestHandler):
      from updates import HTTPSProvider
      year=d.get('year')
      provider=HTTPSProvider(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv') if type(year) is int else None
-     self.reply(200,POOL_APPROVAL.preview(download_draft(year,d.get('week'),d.get('bye',[]),stats_provider=provider)))
+     seed_url=os.environ.get('BT_CONFIRMED_SEEDS_URL','')
+     seed_provider=HTTPSProvider(seed_url) if seed_url and not d.get('bye') else None
+     self.reply(200,POOL_APPROVAL.preview(download_draft(year,d.get('week'),d.get('bye',[]),stats_provider=provider,seeds_provider=seed_provider)))
     except OSError: self.reply(503,{'error':'Roster or schedule download unavailable; no data changed'})
     finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/pool-exclude' and post:
@@ -133,6 +135,14 @@ class Handler(BaseHTTPRequestHandler):
    elif self.path=='/api/admin/pool-publish' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     self.reply(201,POOL_APPROVAL.publish(s,d.get('draft_token'),d.get('deadline'),d.get('confirmed')))
+   elif self.path=='/api/admin/provider-compare' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
+    try:
+     from provider_workflow import run
+     self.reply(200,run(d.get('year'),d.get('game'),d.get('provider_game'),d.get('player_map')))
+    except (RuntimeError,OSError): self.reply(503,{'error':'Provider or reference retrieval failed; no standings changed'})
+    finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/feed-diagnostic' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from maintenance import inspect_coverage
