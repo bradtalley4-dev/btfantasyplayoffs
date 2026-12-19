@@ -1,5 +1,6 @@
 """Offline restore and consistent SQLite backup; destination must not exist."""
 import argparse, os, sqlite3
+from contextlib import closing
 from pathlib import Path
 
 def copy_database(source,destination):
@@ -8,7 +9,7 @@ def copy_database(source,destination):
     if source==destination: raise ValueError('Source and destination must differ')
     fd=os.open(destination,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600); os.close(fd)
     try:
-        with sqlite3.connect(source.as_uri()+'?mode=ro',uri=True) as src, sqlite3.connect(destination) as dst:
+        with closing(sqlite3.connect(source.as_uri()+'?mode=ro',uri=True)) as src, closing(sqlite3.connect(destination)) as dst:
             src.backup(dst)
             if dst.execute('PRAGMA integrity_check').fetchall()!=[('ok',)]: raise ValueError('Integrity check failed')
     except BaseException:

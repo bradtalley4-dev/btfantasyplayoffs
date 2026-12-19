@@ -77,7 +77,23 @@ class Handler(BaseHTTPRequestHandler):
     d=json.loads(self.rfile.read(n));
     if not isinstance(d,dict): raise ValueError('Invalid body')
    else: d={}
-   if self.path=='/api/me' and not post:
+   if self.path=='/api/admin/backup-status' and not post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from backup_admin import backup_status
+    self.reply(200,backup_status(DB))
+   elif self.path=='/api/admin/backup-download' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    if d.get('confirmed') is not True: raise ValueError('Backup confirmation required')
+    from backup_admin import snapshot
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
+    try:
+     with snapshot(DB) as path:
+      self.send_response(200); self.send_header('Content-Type','application/octet-stream'); self.send_header('Content-Disposition','attachment; filename="bt-competition-backup.db"'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(path.stat().st_size)); self.end_headers()
+      import shutil
+      with path.open('rb') as f: shutil.copyfileobj(f,self.wfile)
+    except OSError: self.close_connection=True
+    finally: DIAGNOSTIC_LOCK.release()
+   elif self.path=='/api/me' and not post:
     row=s.db.execute('SELECT season,name FROM invite WHERE token_hash=?',(digest(token),)).fetchone()
     if not row: raise PermissionError('Invalid invitation')
     y,name=row; deadline,locked,revealed=s.state(y); self.reply(200,dict(season=y,name=name,closed=bool(locked or revealed or time.time()>=deadline),submitted=bool(s.receipt(token)),receipt=s.receipt(token),revealed=bool(revealed)))

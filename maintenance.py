@@ -1,14 +1,14 @@
 """Opt-in same-instance backup worker and read-only feed diagnostics."""
-import csv, tempfile, threading, logging, argparse, json
+import os, csv, tempfile, threading, logging, argparse, json
 from pathlib import Path
 from scheduled_backup import run
 from updates import HTTPSProvider
 from scoring import BASE
 
-def backup_loop(database, directory, interval, stop):
+def backup_loop(database, directory, interval, stop, keep=None):
     while not stop.is_set():
         try:
-            path=run(database,directory)
+            path=run(database,directory,keep)
             logging.info('Backup complete: %s',path.name)
         except Exception:
             logging.exception('Backup failed')
@@ -16,8 +16,10 @@ def backup_loop(database, directory, interval, stop):
 
 def start(database,directory,interval):
     if interval<900: raise ValueError('Backup interval must be at least 900 seconds')
+    keep=int(os.environ["BT_BACKUP_KEEP"]) if os.environ.get("BT_BACKUP_KEEP") else None
+    if keep is not None and keep<2: raise ValueError("BT_BACKUP_KEEP must be at least 2")
     stop=threading.Event()
-    worker=threading.Thread(target=backup_loop,args=(database,directory,interval,stop),daemon=True)
+    worker=threading.Thread(target=backup_loop,args=(database,directory,interval,stop,keep),daemon=True)
     worker.start()
     return stop,worker
 
