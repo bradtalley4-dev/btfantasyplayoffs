@@ -16,7 +16,7 @@ class LifecycleStore(ScoringStore):
  def catalog(self):
   return [dict(season=y,archived=bool(self.db.execute('SELECT 1 FROM archive WHERE id=?',(y,)).fetchone())) for y, in self.db.execute('SELECT id FROM season ORDER BY id DESC')]
  def pool(self,y):
-  self.state(y); return [dict(id=i,name=n,team=t,pos=p) for i,n,t,p in self.db.execute('SELECT id,name,team,pos FROM player WHERE season=?',(y,))]
+  self.state(y); return [dict(id=i,name=n,team=t,pos=p,reference_games=g,reference_ppg=a) for i,n,t,p,g,a in self.db.execute('SELECT p.id,p.name,p.team,p.pos,r.games,r.ppg FROM player p LEFT JOIN player_reference r ON p.season=r.season AND p.id=r.id WHERE p.season=?',(y,))]
  def archived(self,y): return bool(self.db.execute('SELECT 1 FROM archive WHERE id=?',(y,)).fetchone())
  def record(self,y,*args):
   return super().record(y,*args)

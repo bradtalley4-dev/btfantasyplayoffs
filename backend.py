@@ -11,6 +11,7 @@ class Store:
  CREATE TABLE IF NOT EXISTS season(id TEXT PRIMARY KEY, deadline REAL NOT NULL, locked INTEGER DEFAULT 0, revealed INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS team(season TEXT REFERENCES season(id), code TEXT, PRIMARY KEY(season,code));
  CREATE TABLE IF NOT EXISTS player(season TEXT, id TEXT, name TEXT, team TEXT, pos TEXT, PRIMARY KEY(season,id), FOREIGN KEY(season,team) REFERENCES team(season,code));
+ CREATE TABLE IF NOT EXISTS player_reference(season TEXT, id TEXT, games INTEGER NOT NULL, ppg REAL, PRIMARY KEY(season,id), FOREIGN KEY(season,id) REFERENCES player(season,id));
  CREATE TABLE IF NOT EXISTS invite(season TEXT REFERENCES season(id), token_hash TEXT PRIMARY KEY, name TEXT NOT NULL, UNIQUE(season,name COLLATE NOCASE));
  CREATE TABLE IF NOT EXISTS entry(token_hash TEXT PRIMARY KEY REFERENCES invite(token_hash), payload TEXT NOT NULL, submitted REAL NOT NULL);
  CREATE TABLE IF NOT EXISTS audit(season TEXT REFERENCES season(id), at REAL, event TEXT);
@@ -24,6 +25,7 @@ class Store:
   if len(set(teams))!=14 or sum(conf(t)=='AFC' for t in set(teams))!=7: raise ValueError('Need seven teams per conference')
   with self.tx():
    self.db.execute('INSERT INTO season(id,deadline) VALUES (?,?)',(y,deadline)); self.db.executemany('INSERT INTO team VALUES (?,?)',[(y,t) for t in set(teams)]); self.db.executemany('INSERT INTO player VALUES (?,?,?,?,?)',[(y,p['id'],p['name'],p['team'],p['pos']) for p in players])
+   self.db.executemany("INSERT INTO player_reference VALUES (?,?,?,?)",[(y,p["id"],p["reference_games"],p.get("reference_ppg")) for p in players if p.get("reference_games") is not None])
  def invite(self,y,name):
   token=secrets.token_urlsafe(32); name=name.strip()
   if not name or len(name)>100: raise ValueError('Invalid name')
