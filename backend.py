@@ -35,6 +35,11 @@ class Store:
   row=self.db.execute('SELECT deadline,locked,revealed FROM season WHERE id=?',(y,)).fetchone()
   if row is None: raise ValueError('Unknown season')
   return row
+ def receipt(self,token):
+  h=digest(token)
+  if not self.db.execute("SELECT 1 FROM invite WHERE token_hash=?",(h,)).fetchone(): raise PermissionError("Invalid invitation")
+  row=self.db.execute("SELECT payload,submitted FROM entry WHERE token_hash=?",(h,)).fetchone()
+  return dict(**json.loads(row[0]),submitted_at=row[1]) if row else None
  def read_draft(self,token):
   h=digest(token)
   if not self.db.execute('SELECT 1 FROM invite WHERE token_hash=?',(h,)).fetchone(): raise PermissionError('Invalid invitation')

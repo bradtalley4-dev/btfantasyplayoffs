@@ -80,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
    if self.path=='/api/me' and not post:
     row=s.db.execute('SELECT season,name FROM invite WHERE token_hash=?',(digest(token),)).fetchone()
     if not row: raise PermissionError('Invalid invitation')
-    y,name=row; deadline,locked,revealed=s.state(y); self.reply(200,dict(season=y,name=name,closed=bool(locked or revealed or time.time()>=deadline),submitted=bool(s.db.execute('SELECT 1 FROM entry WHERE token_hash=?',(digest(token),)).fetchone())))
+    y,name=row; deadline,locked,revealed=s.state(y); self.reply(200,dict(season=y,name=name,closed=bool(locked or revealed or time.time()>=deadline),submitted=bool(s.receipt(token)),receipt=s.receipt(token),revealed=bool(revealed)))
    elif (m:=re.fullmatch(r'/api/update-status/(\d{4})',self.path)) and not post: self.reply(200,status(s,m[1]))
    elif (m:=re.fullmatch(r'/api/scoreboard/(\d{4})',self.path)) and not post: self.reply(200,scoreboard_games(s,m[1]))
    elif (m:=re.fullmatch(r'/api/admin/integrity/(\d{4})',self.path)) and not post:
@@ -160,7 +160,7 @@ class Handler(BaseHTTPRequestHandler):
    elif self.path=='/api/draft':
     self.reply(200,s.save_draft(token,d.get('picks'),d.get('pred'),d.get('revision')) if post else s.read_draft(token))
    elif self.path=='/api/submit' and post:
-    s.submit(token,d.get('picks'),d.get('pred')); self.reply(201,{'message':'Entry received and locked'})
+    s.submit(token,d.get('picks'),d.get('pred')); self.reply(201,{'message':'Entry received and locked','receipt':s.receipt(token)})
    elif (m:=re.fullmatch(r"/api/dashboard/(\d{4})",self.path)) and not post: self.reply(200,s.dashboard(m[1]))
    elif (m:=re.fullmatch(r"/api/standings/(\d{4})",self.path)) and not post: self.reply(200,s.standings(m[1]))
    elif (m:=re.fullmatch(r'/api/public/(\d{4})',self.path)) and not post: self.reply(200,s.public(m[1]))
