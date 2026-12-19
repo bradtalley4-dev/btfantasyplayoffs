@@ -1,0 +1,62 @@
+"""Read-only historical replay in a disposable in-memory database."""
+import csv, tempfile, random, time, math
+from pathlib import Path
+from decimal import Decimal as D
+from collections import Counter
+from backend import OFF, DEF, conf
+from identity import canonical
+from lifecycle import LifecycleStore
+from maintenance import inspect_coverage
+from updates import FileProvider
+from ingest import ingest
+from nflverse import schedule
+from integrity import review
+from scoring import BASE, ROUNDS
+POS={**{p:p for p in OFF},**{p:'DL' for p in ('DE','DT','NT','DL')},**{p:'LB' for p in ('LB','OLB','MLB','ILB')},**{p:'DB' for p in ('CB','FS','SS','S','SAF','DB')}}
+
+def replay(schedule_provider, stats_provider, year):
+    y=str(year)
+    with tempfile.TemporaryDirectory() as tmp:
+        sp,pp=Path(tmp)/'schedule.csv',Path(tmp)/'stats.csv'
+        schedule_provider.fetch(sp); stats_provider.fetch(pp)
+        a=inspect_coverage(FileProvider(sp),'schedule',year); b=inspect_coverage(FileProvider(pp),'stats',year)
+        if any(not x.get('schema_ok') or not x.get('full_playoff_shape') or x['duplicate_rows'] or x['invalid_rows'] for x in (a,b)) or a['game_ids']!=b['game_ids'] or a['rows'].get('consistent_score_rows')!=13 or any(v['blank'] or v['invalid'] for v in b['stat_fields'].values()): raise ValueError('Historical feed reconciliation failed')
+        with pp.open() as f: rows=[r for r in csv.DictReader(f) if r['season']==y and r['season_type']=='POST']
+        teams=sorted({t for g in a['game_ids'] for t in g.split('_')[2:]}); pool={}; conflicts=set()
+        for r in rows:
+            p=r['player_id']; pos=POS.get(r['position']); t=canonical(r['team'])
+            if not pos: continue
+            item=dict(id=p,name=r.get('player_display_name') or p,team=t,pos=pos)
+            if p in pool and (pool[p]['team'],pool[p]['pos'])!=(t,pos): conflicts.add(p)
+            pool[p]=item
+        for p in conflicts: pool.pop(p,None)
+        players=sorted(pool.values(),key=lambda p:p['id']); rng=random.Random(42); s=LifecycleStore(':memory:')
+        try:
+            s.new_season(y,time.time()+3600,teams,players); entries=[]
+            for i in range(12):
+                quotas=[p for p,n in OFF.items() for _ in range(n)]; rng.shuffle(quotas); picks={}
+                for t,pos in zip(teams,quotas):
+                    for side,group in [('O',{pos}),('D',DEF)]: picks[t+'-'+side]=rng.choice([p['id'] for p in players if p['team']==t and p['pos'] in group])
+                for c in ('AFC','NFC'):
+                    for side,group in [('O',OFF),('D',DEF)]: picks[c+'-'+side]=rng.choice([p['id'] for p in players if conf(p['team'])==c and p['pos'] in group and p['id'] not in picks.values()])
+                pred={c:rng.choice([t for t in teams if conf(t)==c]) for c in ('AFC','NFC')}; name=f'Replay {i+1:02}'; s.submit(s.invite(y,name),picks,pred); entries.append((name,picks,pred))
+            s.close(y); s.reveal(y); report=ingest(s,y,pp); schedule(s,y,sp,trust_results=True); first=s.standings(y)
+            ingest(s,y,pp); schedule(s,y,sp,trust_results=True)
+            if first!=s.standings(y): raise ValueError('Repeated import changed standings')
+            rules=s.rules(y); expected={n:[D(0)]*5 for n,_,_ in entries}
+            for r in rows:
+                p=r['player_id']; info=pool.get(p)
+                if not info or info['team']!=canonical(r['team']): continue
+                idx=int(r['week'])-19; base=sum(D(r[k])*D(str(v)) for k,v in rules[info['pos']].items())
+                for n,picks,pred in entries:
+                    slot=next((k for k,v in picks.items() if v==p),None)
+                    if slot is None: continue
+                    points=base*(D('1.25') if slot[:3] in ('AFC','NFC') else 1); expected[n][idx]+=points
+                    if idx==3 and pred[conf(info['team'])]==info['team']: expected[n][4]+=points*D('.25')
+            for x in first:
+                e=expected[x['name']]
+                if [D(str(x['rounds'][r])) for r in ROUNDS]+[D(str(x['bonus'])),D(str(x['total']))]!=e+[sum(e)]: raise ValueError('Reference score mismatch')
+            check=review(s,y)
+            if not check['ready']: raise ValueError('Bracket reconciliation failed: '+str(check['errors']))
+            return dict(year=year,matched_games=13,entries=len(entries),eligible_players=len(players),excluded_conflicting_players=len(conflicts),import_report=report,repeat_import_unchanged=True,reference_scores_match=True,bracket_check=check,standings=first,official_database_changed=False,provider_accuracy_verified=False)
+        finally: s.db.close()
