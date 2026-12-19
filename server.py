@@ -1,3 +1,4 @@
+import participant_admin as pa
 import base64,os,json,re,time,sqlite3,hmac,threading,secrets
 from collections import OrderedDict
 from pathlib import Path
@@ -183,8 +184,15 @@ class Handler(BaseHTTPRequestHandler):
    elif (m:=re.fullmatch(r'/api/admin/status/(\d{4})',self.path)) and not post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     y=m[1]; deadline,locked,revealed=s.state(y)
-    self.reply(200,dict(deadline=deadline,locked=bool(locked),revealed=bool(revealed),closed=bool(locked or time.time()>=deadline),rules=s.rules(y),participants=[dict(name=n,submitted=at) for n,at in s.db.execute('SELECT i.name,e.submitted FROM invite i LEFT JOIN entry e USING(token_hash) WHERE i.season=? ORDER BY i.name',(y,))],audit=[dict(at=a,event=e) for a,e in s.db.execute('SELECT at,event FROM audit WHERE season=? ORDER BY at DESC LIMIT 100',(y,))]))
-   elif self.path in ('/api/admin/deadline','/api/admin/invite' ,'/api/admin/close','/api/admin/reveal','/api/admin/stat','/api/admin/rules') and post:
+    self.reply(200,dict(deadline=deadline,locked=bool(locked),revealed=bool(revealed),closed=bool(locked or time.time()>=deadline),rules=s.rules(y),participants=pa.participants(s,y),audit=[dict(at=a,event=e) for a,e in s.db.execute('SELECT at,event FROM audit WHERE season=? ORDER BY at DESC LIMIT 100',(y,))]))
+   elif self.path in ('/api/admin/bulk-invite','/api/admin/recover-entry','/api/admin/rename-participant') and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    y=d['season']; s.state(y)
+    if d.get('confirmed') is not True: raise ValueError('Confirmation required')
+    if self.path.endswith('bulk-invite'): self.reply(201,{'invitations':pa.bulk(s,y,d['names'])})
+    elif self.path.endswith('recover-entry'): self.reply(200,{'token':pa.recover(s,y,d['name'])})
+    else: pa.rename(s,y,d['name'],d['new_name']); self.reply(200,{'message':'Updated'})
+   elif self.path in ('/api/admin/deadline','/api/admin/invite','/api/admin/rotate-invite','/api/admin/close','/api/admin/reveal','/api/admin/stat','/api/admin/rules') and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     y=d.get('season'); s.state(y)
     if self.path.endswith('/deadline'):
@@ -194,6 +202,9 @@ class Handler(BaseHTTPRequestHandler):
       if locked or revealed or time.time()>=old or type(deadline) not in (int,float) or not time.time()<deadline<253402300799: raise ValueError('Deadline must be future; competition must be open')
       s.db.execute('UPDATE season SET deadline=? WHERE id=?',(deadline,y)); s.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,time.time(),'Deadline changed'))
      self.reply(200,{'message':'Updated'})
+    elif self.path.endswith('/rotate-invite'):
+     if d.get('confirmed') is not True: raise ValueError('Confirm invitation replacement')
+     self.reply(200,{'token':s.rotate_invitation(y,d['name'])})
     elif self.path.endswith('invite'): self.reply(201,{'token':s.invite(y,d.get('name',''))})
     elif self.path.endswith('/stat'): s.record(y,d['game'],d['round'],d['home'],d['away'],d['player'],d['stats']); self.reply(200,{'message':'Updated'})
     elif self.path.endswith('/rules'): s.configure(y,d['rules']); self.reply(200,{'message':'Updated'})
@@ -205,6 +216,10 @@ class Handler(BaseHTTPRequestHandler):
   except sqlite3.Error: self.reply(503,{'error':'Database temporarily unavailable'})
   finally: s.db.close()
 if __name__=='__main__':
+ if os.environ.get('BT_MODE')=='production':
+  from production_storage import configure
+  configure()
+  DB=os.environ['BT_DB']
  if STAGING and (len(STAGING)<24 or not STAGING.isascii()): raise SystemExit('Set BT_STAGING_SECRET to a random ASCII secret of at least 24 characters')
  if len(ADMIN)<32 or not ADMIN.isascii(): raise SystemExit('Set BT_ADMIN to a random ASCII secret of at least 32 characters')
  if os.environ.get('BT_DEMO','1')=='1': seed()
@@ -215,6 +230,9 @@ if __name__=='__main__':
   import logging
   logging.basicConfig(level=logging.INFO)
   start(DB,os.environ['BT_BACKUP_DIR'],int(os.environ.get('BT_BACKUP_INTERVAL','3600')))
+ if os.environ.get('BT_OFFSITE_BUCKET'):
+  from offsite_backup import start as start_offsite
+  start_offsite(DB)
  if os.environ.get('BT_AUTO_STATS_SEASON'):
   from active_updates import loop
   y=os.environ['BT_AUTO_STATS_SEASON']; interval=int(os.environ.get('BT_AUTO_STATS_INTERVAL','900'))

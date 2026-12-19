@@ -30,7 +30,29 @@ class Store:
  def invite(self,y,name):
   token=secrets.token_urlsafe(32); name=name.strip()
   if not name or len(name)>100: raise ValueError('Invalid name')
-  self.db.execute('INSERT INTO invite VALUES (?,?,?)',(y,digest(token),name)); return token
+  with self.tx():
+   self.check_invitation_open(y)
+   self.db.execute('INSERT INTO invite VALUES (?,?,?)',(y,digest(token),name))
+   self.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,time.time(),'Invitation created'))
+  return token
+ def check_invitation_open(self,y):
+  deadline,locked,revealed=self.state(y)
+  if locked or revealed or time.time()>=deadline: raise ValueError('Competition closed')
+ def rotate_invitation(self,y,name):
+  token=secrets.token_urlsafe(32); new=digest(token)
+  with self.tx():
+   self.check_invitation_open(y)
+   row=self.db.execute('SELECT token_hash,name FROM invite WHERE season=? AND name=? COLLATE NOCASE',(y,name)).fetchone()
+   if not row: raise ValueError('Unknown participant')
+   old,original=row
+   if self.db.execute('SELECT 1 FROM entry WHERE token_hash=?',(old,)).fetchone(): raise ValueError('Submitted entry cannot be changed')
+   draft=self.db.execute('SELECT payload,revision FROM participant_draft WHERE token_hash=?',(old,)).fetchone()
+   self.db.execute('DELETE FROM participant_draft WHERE token_hash=?',(old,))
+   self.db.execute('DELETE FROM invite WHERE token_hash=?',(old,))
+   self.db.execute('INSERT INTO invite VALUES (?,?,?)',(y,new,original))
+   if draft: self.db.execute('INSERT INTO participant_draft VALUES (?,?,?)',(new,*draft))
+   self.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,time.time(),'Invitation replaced'))
+  return token
  def state(self,y):
   row=self.db.execute('SELECT deadline,locked,revealed FROM season WHERE id=?',(y,)).fetchone()
   if row is None: raise ValueError('Unknown season')

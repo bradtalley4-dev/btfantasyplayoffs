@@ -4,6 +4,12 @@ from staging import populate
 os.environ['BT_DEMO']='0'
 if len(os.environ.get('BT_STAGING_SECRET','')) < 24 or len(os.environ.get('BT_ADMIN','')) < 32:
     raise SystemExit('Staging and admin secrets required')
-path=Path(os.environ.setdefault('BT_DB','/tmp/bt-staging.db'))
-if not path.exists(): populate(path)
+mode=os.environ.get('BT_MODE','staging')
+if mode=='production':
+    from production_storage import configure
+    configure()
+elif mode=='staging':
+    path=Path(os.environ.setdefault('BT_DB','/tmp/bt-staging.db'))
+    if not path.exists(): populate(path)
+else: raise SystemExit('Invalid BT_MODE')
 os.execvp('python',['python','server.py'])
