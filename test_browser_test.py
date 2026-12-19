@@ -15,3 +15,17 @@ class BrowserTest(unittest.TestCase):
     s.close('2099')
     with self.assertRaises(ValueError):create_invitation(s,'private')
    finally:s.db.close()
+ def test_completed(self):
+  from browser_test import create_completed
+  with tempfile.TemporaryDirectory() as tmp:
+   p=Path(tmp)/'test.db';populate(p,1);s=LifecycleStore(p)
+   try:
+    with self.assertRaises(PermissionError):create_completed(s,'')
+    r=create_completed(s,'private');receipt=s.receipt(r['token'])
+    self.assertEqual(len(set(receipt['picks'].values())),32)
+    self.assertEqual(len(receipt['pred']),2)
+    self.assertEqual(s.public('2099'),[])
+    self.assertEqual(s.db.execute('SELECT count(*) FROM entry').fetchone()[0],2)
+    s.close('2099')
+    with self.assertRaises(ValueError):create_completed(s,'private')
+   finally:s.db.close()

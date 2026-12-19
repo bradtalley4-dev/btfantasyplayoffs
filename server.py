@@ -107,8 +107,8 @@ class Handler(BaseHTTPRequestHandler):
     self.reply(200,POOL_APPROVAL.restore(d.get('draft_token'),d.get('ids')))
    elif self.path=='/api/admin/browser-test' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
-    from browser_test import create_invitation
-    self.reply(201,create_invitation(s,STAGING))
+    from browser_test import create_invitation, create_completed
+    self.reply(201,(create_completed if d.get("completed") is True else create_invitation)(s,STAGING))
    elif self.path=='/api/admin/publication-check' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from publication_check import run
