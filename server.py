@@ -103,6 +103,18 @@ class Handler(BaseHTTPRequestHandler):
      self.reply(200,dict(result,download_ok=True,year=year))
     except (URLError,OSError,ValueError) as e: self.reply(200,{'download_ok':False,'error':type(e).__name__,'detail':str(e)[:300]})
     finally: DIAGNOSTIC_LOCK.release()
+   elif (m:=re.fullmatch(r'/api/admin/coverage/(\d{4})',self.path)) and not post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from coverage_review import coverage
+    self.reply(200,coverage(s,m[1]))
+   elif self.path=='/api/admin/refresh-stats' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from active_updates import refresh
+    y=d.get('season')
+    if not isinstance(y,str) or not re.fullmatch(r'20[0-9]{2}',y) or not 1999<=int(y)<=time.gmtime().tm_year: raise ValueError('Select a real NFL season')
+    s.state(y)
+    try: self.reply(200,refresh(DB,y))
+    except OSError: self.reply(503,{'error':'Statistics feed unavailable; existing scores retained'})
    elif self.path=='/api/admin/scoreboard' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     save_score(s,d['season'],d); self.reply(200,{'message':'Updated'})
@@ -155,4 +167,10 @@ if __name__=='__main__':
   import logging
   logging.basicConfig(level=logging.INFO)
   start(DB,os.environ['BT_BACKUP_DIR'],int(os.environ.get('BT_BACKUP_INTERVAL','3600')))
+ if os.environ.get('BT_AUTO_STATS_SEASON'):
+  from active_updates import loop
+  y=os.environ['BT_AUTO_STATS_SEASON']; interval=int(os.environ.get('BT_AUTO_STATS_INTERVAL','900'))
+  if not re.fullmatch(r'20[0-9]{2}',y) or int(y)>time.gmtime().tm_year or interval<300: raise SystemExit('Invalid automatic statistics configuration')
+  s=Store(DB); s.state(y); s.db.close()
+  threading.Thread(target=loop,args=(DB,y,interval,threading.Event()),kwargs={"include_schedule":True},daemon=True).start()
  ThreadingHTTPServer((os.environ.get('BT_HOST','127.0.0.1'),int(os.environ.get('PORT','8000'))),Handler).serve_forever()

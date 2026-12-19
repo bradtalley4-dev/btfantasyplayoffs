@@ -32,6 +32,7 @@ def ingest(store, season, path, *, partial=False, player_map=None):
             records[key]=stats
     if not games or not records: raise ValueError('No matching postseason data')
     if not partial and Counter(v[0] for v in games.values())!=Counter({'WC':6,'DIV':4,'CONF':2,'SB':1}): raise ValueError('Expected complete historical playoff schedule')
+    changes=Counter()
     with store.tx():
         if store.archived(season): raise ValueError('Season archived')
         eligible={r[0] for r in store.db.execute("SELECT code FROM team WHERE season=?",(season,))}
@@ -48,13 +49,17 @@ def ingest(store, season, path, *, partial=False, player_map=None):
             if old and old!=meta: raise ValueError('Game metadata conflict')
             store.db.execute('INSERT OR IGNORE INTO game VALUES (?,?,?,?,?)',(season,game,*meta))
         for (game,p),stats in records.items():
+            old=store.db.execute('SELECT values_json FROM stat WHERE season=? AND game=? AND player=?',(season,game,p)).fetchone()
+            if old and json.loads(old[0])==stats:
+                changes['unchanged']+=1; continue
+            changes['corrected' if old else 'new']+=1
             store.db.execute('INSERT OR REPLACE INTO stat VALUES (?,?,?,?)',(season,game,p,json.dumps(stats)))
         store.db.execute('INSERT INTO audit VALUES (?,?,?)',(season,time.time(),f'Statistics import: {len(records)} player-game snapshots'))
     missing=[]
     for game,(_,home,away) in games.items():
         for p,info in pool.items():
             if info['team'] in (home,away) and (game,p) not in records: missing.append((game,p))
-    return dict(games=len(games),records=len(records),skipped=dict(skipped),pool_game_rows_absent=len(missing),finality_verified=False,partial=partial)
+    return dict(games=len(games),records=len(records),skipped=dict(skipped),pool_game_rows_absent=len(missing),finality_verified=False,partial=partial,changes={k:changes[k] for k in ('new','corrected','unchanged')})
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('database'); parser.add_argument('season'); parser.add_argument('csv'); a=parser.parse_args(); s=LifecycleStore(a.database)

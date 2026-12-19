@@ -11,7 +11,7 @@ from lifecycle import LifecycleStore
 
 ROUNDS={'WC':19,'DIV':20,'CON':21,'SB':22}
 
-def schedule(store,season,path,*,trust_results=False):
+def schedule(store,season,path,*,trust_results=False, report_results=False):
     eligible={r[0] for r in store.db.execute('SELECT code FROM team WHERE season=?',(season,))}
     store.state(season)
     if store.archived(season): return {'archived':True}
@@ -30,19 +30,23 @@ def schedule(store,season,path,*,trust_results=False):
             if g in seen: raise ValueError('Duplicate schedule game')
             seen.add(g)
             d=dict(game=g,round='CONF' if r=='CON' else r,home=h,away=a,status='scheduled')
-            if trust_results and row['result'].strip():
+            if (trust_results or report_results) and row['result'].strip():
                 hs,aws=(int(row[k]) for k in ('home_score','away_score'))
                 if hs-aws!=int(row['result']) or hs==aws or min(hs,aws)<0: raise ValueError('Invalid result')
-                d.update(status='final',home_score=hs,away_score=aws)
+                d.update(status='final' if trust_results else 'reported',home_score=hs,away_score=aws)
             snapshots.append(d)
     if not snapshots: raise ValueError('No postseason schedule rows')
     # Do not downgrade an existing live/final game with a schedule-only snapshot.
     from scoreboard import games
-    existing={g['game']:g for g in games(store,season)}
     applied=0
-    for d in snapshots:
-        if d['status']=='scheduled' and existing.get(d['game'],{}).get('status') in ('live','halftime','final'): continue
-        save(store,season,d); applied+=1
+    with store.tx():
+        existing={g['game']:g for g in games(store,season)}
+        for d in snapshots:
+            old=existing.get(d['game'],{})
+            if d['status']=='scheduled' and old.get('status') in ('live','halftime','final','postponed','reported'): continue
+            if d['status']=='reported' and old.get('status')=='final': continue
+            if all(old.get(k)==d.get(k) for k in ('game','round','home','away','status','home_score','away_score')): continue
+            save(store,season,d,in_transaction=True); applied+=1
     return {'schedule_rows':len(snapshots),'applied':applied,'trusted_results':trust_results}
 
 if __name__=='__main__':

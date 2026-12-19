@@ -1,15 +1,16 @@
 """Provider-neutral scoreboard snapshots; scores are not inferred from fantasy stats."""
 import time
+from contextlib import nullcontext
 from backend import conf
 from scoring import ROUNDS
 
-def save(store,y,d):
+def save(store,y,d,*,in_transaction=False):
  g,r,h,a=(d[k] for k in ('game','round','home','away')); status=d['status']; hs=d.get('home_score'); aws=d.get('away_score')
- if not isinstance(g,str) or not g or len(g)>100 or r not in ROUNDS or status not in ('scheduled','live','halftime','final','postponed'): raise ValueError('Invalid game or status')
- if status in ('live','halftime','final') and any(type(x) is not int or x<0 for x in (hs,aws)): raise ValueError('Scores required')
+ if not isinstance(g,str) or not g or len(g)>100 or r not in ROUNDS or status not in ('scheduled','live','halftime','final','postponed','reported'): raise ValueError('Invalid game or status')
+ if status in ('live','halftime','final','reported') and any(type(x) is not int or x<0 for x in (hs,aws)): raise ValueError('Scores required')
  if status in ('scheduled','postponed') and (hs is not None or aws is not None): raise ValueError('Scores must be null')
- if status=='final' and hs==aws: raise ValueError('Playoff game cannot end tied')
- with store.tx():
+ if status in ('final','reported') and hs==aws: raise ValueError('Playoff game cannot end tied')
+ with (nullcontext() if in_transaction else store.tx()):
   store.state(y)
   if store.archived(y): raise ValueError('Season archived')
   teams={x[0] for x in store.db.execute('SELECT code FROM team WHERE season=?',(y,))}
