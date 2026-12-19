@@ -27,6 +27,7 @@ class RateLimiter:
    if len(self.buckets)>self.capacity: self.buckets.popitem(last=False)
    return True
 LIMITER=RateLimiter()
+DIAGNOSTIC_LOCK=threading.Lock()
 def seed():
  s=Store(DB)
  for y,pool in POOLS.items():
@@ -85,6 +86,19 @@ class Handler(BaseHTTPRequestHandler):
     from integrity import review
     y=m[1]; check=review(s,y); check['archived']=s.archived(y); check['revealed']=bool(s.state(y)[2]); check['has_entries']=bool(s.db.execute('SELECT 1 FROM entry JOIN invite USING(token_hash) WHERE invite.season=?',(y,)).fetchone())
     self.reply(200,check)
+   elif self.path=='/api/admin/feed-diagnostic' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from maintenance import inspect_feed
+    from updates import HTTPSProvider
+    from urllib.error import URLError
+    kind=d.get('kind'); year=d.get('year')
+    if kind not in ('schedule','stats') or type(year) is not int or not 1999<=year<=2026: raise ValueError('Invalid feed or NFL season')
+    url=('https://github.com/nflverse/nfldata/raw/master/data/games.csv' if kind=='schedule' else f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv')
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
+    try:
+     result=inspect_feed(HTTPSProvider(url),kind); self.reply(200,dict(result,download_ok=True,year=year))
+    except (URLError,OSError,ValueError) as e: self.reply(200,{'download_ok':False,'error':type(e).__name__,'detail':str(e)[:300]})
+    finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/scoreboard' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     save_score(s,d['season'],d); self.reply(200,{'message':'Updated'})
