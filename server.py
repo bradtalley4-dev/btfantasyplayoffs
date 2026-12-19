@@ -1,0 +1,140 @@
+import base64,os,json,re,time,sqlite3,hmac,threading,secrets
+from collections import OrderedDict
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from backend import digest
+from updates import status
+from scoreboard import save as save_score, games as scoreboard_games
+from lifecycle import LifecycleStore as Store
+ROOT=Path(__file__).parent
+DEMO=os.environ.get('BT_DEMO','1')=='1'
+STAGING=os.environ.get('BT_STAGING_SECRET','')
+HTML=(ROOT/('index.html' if DEMO else 'production.html')).read_text()
+POOLS=json.JSONDecoder().raw_decode(HTML.split('const POOLS=',1)[1].lstrip())[0] if DEMO else {}
+DB=os.environ.get('BT_DB',str(ROOT/'competition.db'))
+ADMIN=os.environ.get('BT_ADMIN','')
+class RateLimiter:
+ def __init__(self,limit=60,window=60,capacity=4096):
+  self.limit,self.window,self.capacity=limit,window,capacity
+  self.buckets=OrderedDict(); self.lock=threading.Lock()
+ def allow(self,key):
+  now=time.monotonic()
+  with self.lock:
+   start,count=self.buckets.get(key,(now,0))
+   if now-start>=self.window: start,count=now,0
+   if count>=self.limit: return False
+   self.buckets[key]=(start,count+1); self.buckets.move_to_end(key)
+   if len(self.buckets)>self.capacity: self.buckets.popitem(last=False)
+   return True
+LIMITER=RateLimiter()
+def seed():
+ s=Store(DB)
+ for y,pool in POOLS.items():
+  if not s.db.execute('SELECT 1 FROM season WHERE id=?',(y,)).fetchone(): s.create(y,time.time()+86400*7,sorted({p['team'] for p in pool}),pool)
+ s.db.close()
+class Handler(BaseHTTPRequestHandler):
+ def setup(self):
+  super().setup(); self.connection.settimeout(15)
+ def end_headers(self):
+  self.send_header('X-Content-Type-Options','nosniff')
+  self.send_header('X-Frame-Options','DENY')
+  self.send_header('Referrer-Policy','no-referrer')
+  super().end_headers()
+ def log_message(self,*args): pass
+ def reply(self,status,data):
+  b=json.dumps(data).encode(); self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b)
+ def do_GET(self): self.handle_api(False)
+ def do_POST(self): self.handle_api(True)
+ def handle_api(self,post):
+  if not post and self.path=='/healthz':
+   try:
+    with sqlite3.connect(DB) as db: db.execute('SELECT 1 FROM season LIMIT 1').fetchone()
+    self.reply(200,{'status':'ok'})
+   except sqlite3.Error: self.reply(503,{'status':'unavailable'})
+   return
+  if STAGING:
+   expected='Basic '+base64.b64encode(('tester:'+STAGING).encode()).decode()
+   if not hmac.compare_digest(self.headers.get('Authorization','').encode(),expected.encode()):
+    if not LIMITER.allow(('staging',self.client_address[0])):
+     self.reply(429,{'error':'Too many requests; retry later'}); return
+    self.send_response(401); self.send_header('WWW-Authenticate','Basic realm="Private staging"'); self.send_header('Cache-Control','no-store'); self.end_headers(); return
+  if not post and self.path=='/':
+   b=HTML.encode(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b); return
+  if (post or self.path.startswith('/api/admin/') or self.path=='/api/me') and not LIMITER.allow(self.client_address[0]):
+   self.reply(429,{'error':'Too many requests; retry later'}); return
+  s=Store(DB)
+  try:
+   auth=self.headers.get('X-BT-Authorization',self.headers.get('Authorization','')); token=auth[7:] if auth.startswith('Bearer ') else ''
+   if len(token)>512 or not token.isascii(): raise PermissionError('Invalid credential')
+   if post:
+    if self.headers.get_content_type()!='application/json': raise ValueError('JSON required')
+    if self.headers.get('Transfer-Encoding'): raise ValueError('Transfer encoding unsupported')
+    n=int(self.headers.get('Content-Length','0'))
+    if not 0<n<=65536: raise ValueError('Invalid body size')
+    d=json.loads(self.rfile.read(n));
+    if not isinstance(d,dict): raise ValueError('Invalid body')
+   else: d={}
+   if self.path=='/api/me' and not post:
+    row=s.db.execute('SELECT season,name FROM invite WHERE token_hash=?',(digest(token),)).fetchone()
+    if not row: raise PermissionError('Invalid invitation')
+    y,name=row; deadline,locked,revealed=s.state(y); self.reply(200,dict(season=y,name=name,closed=bool(locked or revealed or time.time()>=deadline),submitted=bool(s.db.execute('SELECT 1 FROM entry WHERE token_hash=?',(digest(token),)).fetchone())))
+   elif (m:=re.fullmatch(r'/api/update-status/(\d{4})',self.path)) and not post: self.reply(200,status(s,m[1]))
+   elif (m:=re.fullmatch(r'/api/scoreboard/(\d{4})',self.path)) and not post: self.reply(200,scoreboard_games(s,m[1]))
+   elif (m:=re.fullmatch(r'/api/admin/integrity/(\d{4})',self.path)) and not post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from integrity import review
+    y=m[1]; check=review(s,y); check['archived']=s.archived(y); check['revealed']=bool(s.state(y)[2]); check['has_entries']=bool(s.db.execute('SELECT 1 FROM entry JOIN invite USING(token_hash) WHERE invite.season=?',(y,)).fetchone())
+    self.reply(200,check)
+   elif self.path=='/api/admin/scoreboard' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    save_score(s,d['season'],d); self.reply(200,{'message':'Updated'})
+   elif self.path=='/api/history' and not post: self.reply(200,s.history())
+   elif self.path=='/api/seasons' and not post: self.reply(200,s.catalog())
+   elif (m:=re.fullmatch(r'/api/pool/(\d{4})',self.path)) and not post: self.reply(200,s.pool(m[1]))
+   elif self.path in ('/api/admin/create','/api/admin/archive','/api/admin/legacy') and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    if self.path.endswith('/create'): s.new_season(d['season'],d['deadline'],d['teams'],d['players'])
+    elif self.path.endswith('/archive'): s.archive_season(d['season'],d.get('confirmed'))
+    else: s.import_legacy(d['label'],d['rows'])
+    self.reply(201,{'message':'Saved'})
+   elif self.path=='/api/submit' and post:
+    s.submit(token,d.get('picks'),d.get('pred')); self.reply(201,{'message':'Entry received and locked'})
+   elif (m:=re.fullmatch(r"/api/dashboard/(\d{4})",self.path)) and not post: self.reply(200,s.dashboard(m[1]))
+   elif (m:=re.fullmatch(r"/api/standings/(\d{4})",self.path)) and not post: self.reply(200,s.standings(m[1]))
+   elif (m:=re.fullmatch(r'/api/public/(\d{4})',self.path)) and not post: self.reply(200,s.public(m[1]))
+   elif (m:=re.fullmatch(r'/api/admin/status/(\d{4})',self.path)) and not post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    y=m[1]; deadline,locked,revealed=s.state(y)
+    self.reply(200,dict(deadline=deadline,locked=bool(locked),revealed=bool(revealed),closed=bool(locked or time.time()>=deadline),rules=s.rules(y),participants=[dict(name=n,submitted=at) for n,at in s.db.execute('SELECT i.name,e.submitted FROM invite i LEFT JOIN entry e USING(token_hash) WHERE i.season=? ORDER BY i.name',(y,))],audit=[dict(at=a,event=e) for a,e in s.db.execute('SELECT at,event FROM audit WHERE season=? ORDER BY at DESC LIMIT 100',(y,))]))
+   elif self.path in ('/api/admin/deadline','/api/admin/invite' ,'/api/admin/close','/api/admin/reveal','/api/admin/stat','/api/admin/rules') and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    y=d.get('season'); s.state(y)
+    if self.path.endswith('/deadline'):
+     deadline=d['deadline'];
+     with s.tx():
+      old,locked,revealed=s.state(y)
+      if locked or revealed or time.time()>=old or type(deadline) not in (int,float) or not time.time()<deadline<253402300799: raise ValueError('Deadline must be future; competition must be open')
+      s.db.execute('UPDATE season SET deadline=? WHERE id=?',(deadline,y)); s.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,time.time(),'Deadline changed'))
+     self.reply(200,{'message':'Updated'})
+    elif self.path.endswith('invite'): self.reply(201,{'token':s.invite(y,d.get('name',''))})
+    elif self.path.endswith('/stat'): s.record(y,d['game'],d['round'],d['home'],d['away'],d['player'],d['stats']); self.reply(200,{'message':'Updated'})
+    elif self.path.endswith('/rules'): s.configure(y,d['rules']); self.reply(200,{'message':'Updated'})
+    else: (s.close if self.path.endswith('close') else s.reveal)(y); self.reply(200,{'message':'Updated'})
+   else: self.reply(404,{'error':'Not found'})
+  except PermissionError as e: self.reply(403,{'error':str(e)})
+  except sqlite3.IntegrityError: self.reply(409,{'error':'Duplicate entry or invitation'})
+  except (ValueError,TypeError,AttributeError,KeyError) as e: self.reply(400,{'error':str(e)})
+  except sqlite3.Error: self.reply(503,{'error':'Database temporarily unavailable'})
+  finally: s.db.close()
+if __name__=='__main__':
+ if STAGING and (len(STAGING)<24 or not STAGING.isascii()): raise SystemExit('Set BT_STAGING_SECRET to a random ASCII secret of at least 24 characters')
+ if len(ADMIN)<32 or not ADMIN.isascii(): raise SystemExit('Set BT_ADMIN to a random ASCII secret of at least 32 characters')
+ if os.environ.get('BT_DEMO','1')=='1': seed()
+ else:
+  s=Store(DB); s.db.close()
+ if os.environ.get('BT_BACKUP_DIR'):
+  from maintenance import start
+  import logging
+  logging.basicConfig(level=logging.INFO)
+  start(DB,os.environ['BT_BACKUP_DIR'],int(os.environ.get('BT_BACKUP_INTERVAL','3600')))
+ ThreadingHTTPServer((os.environ.get('BT_HOST','127.0.0.1'),int(os.environ.get('PORT','8000'))),Handler).serve_forever()
