@@ -30,7 +30,7 @@ def draft(season,week,schedule,rosters,bye_teams=()):
         if t not in teams or p in EXCLUDED: continue
         if not i or not n or p not in POSITIONS:
             warnings.append({'name':n,'team':t,'reason':'Missing identity or ambiguous position','position':p}); continue
-        candidate=dict(id=i,name=n,team=t,pos=POSITIONS[p])
+        candidate=dict(id=i,name=n,team=t,pos=POSITIONS[p],status=r['status'].strip().upper())
         if i in players and players[i]!=candidate: conflicts.add(i)
         players[i]=candidate
         if r['status'].strip().upper() not in ('ACT','ACTIVE'):
@@ -94,8 +94,14 @@ class DraftApproval:
         import secrets,time,copy
         with self.lock:
             token=secrets.token_urlsafe(32)
-            self.pending=(token,time.monotonic()+1800,copy.deepcopy(result))
-            return dict(result,draft_token=token)
+            d=copy.deepcopy(result)
+            d['excluded_players']=[]
+            for p in list(d['players']):
+                if p.get('status') in ('RET','DEV'):
+                    d['players'].remove(p)
+                    d['excluded_players'].append(dict(p, exclusion_reason='Default roster status '+p['status']))
+            self.pending=(token,time.monotonic()+1800,d)
+            return dict(copy.deepcopy(d),draft_token=token)
     def exclude(self, token, ids):
         import time,hmac,copy,secrets
         with self.lock:
@@ -106,12 +112,29 @@ class DraftApproval:
                 raise ValueError('Invalid player exclusions')
             removed=[p for p in d['players'] if p['id'] in ids]
             d['players']=[p for p in d['players'] if p['id'] not in ids]
+            d.setdefault('excluded_players',[]).extend(dict(p,exclusion_reason='Excluded by commissioner') for p in removed)
             if any(not any(p['team']==t and p['pos'] in group for p in d['players']) for t in d['teams'] for group in (OFF,DEF)):
                 raise ValueError('Every team needs offense and defense')
             d.setdefault('warnings',[]).extend(dict(id=p['id'],name=p['name'],team=p['team'],reason='Excluded by commissioner') for p in removed)
             new=secrets.token_urlsafe(32)
             self.pending=(new,self.pending[1],d)
             return dict(d,draft_token=new)
+    def restore(self, token, ids):
+        import time,hmac,copy,secrets
+        with self.lock:
+            if not isinstance(token,str) or not self.pending or time.monotonic()>self.pending[1] or not hmac.compare_digest(token,self.pending[0]):
+                raise ValueError('Draft expired or replaced; generate a new preview')
+            d=copy.deepcopy(self.pending[2])
+            excluded=d.get('excluded_players',[])
+            if not isinstance(ids,list) or any(not isinstance(i,str) for i in ids) or not set(ids)<={p['id'] for p in excluded if p.get('status')!='RET'}:
+                raise ValueError('Invalid restoration; retired players cannot be restored')
+            d['players'].extend({k:v for k,v in p.items() if k!='exclusion_reason'} for p in excluded if p['id'] in ids)
+            d['players'].sort(key=lambda p:(p['team'],p['pos'],p['name'],p['id']))
+            d['excluded_players']=[p for p in excluded if p['id'] not in ids]
+            d['warnings']=[w for w in d.get('warnings',[]) if not (w.get('id') in ids and w.get('reason')=='Excluded by commissioner')]
+            new=secrets.token_urlsafe(32)
+            self.pending=(new,self.pending[1],d)
+            return dict(copy.deepcopy(d),draft_token=new)
     def publish(self, store, token, deadline, confirmed):
         import time,hmac
         with self.lock:

@@ -102,6 +102,9 @@ class Handler(BaseHTTPRequestHandler):
    elif self.path=='/api/admin/pool-exclude' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     self.reply(200,POOL_APPROVAL.exclude(d.get('draft_token'),d.get('ids')))
+   elif self.path=='/api/admin/pool-restore' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    self.reply(200,POOL_APPROVAL.restore(d.get('draft_token'),d.get('ids')))
    elif self.path=='/api/admin/pool-publish' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     self.reply(201,POOL_APPROVAL.publish(s,d.get('draft_token'),d.get('deadline'),d.get('confirmed')))
