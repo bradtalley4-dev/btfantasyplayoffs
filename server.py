@@ -88,7 +88,7 @@ class Handler(BaseHTTPRequestHandler):
     self.reply(200,check)
    elif self.path=='/api/admin/feed-diagnostic' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
-    from maintenance import inspect_feed
+    from maintenance import inspect_coverage
     from updates import HTTPSProvider
     from urllib.error import URLError
     kind=d.get('kind'); year=d.get('year')
@@ -96,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
     url=('https://github.com/nflverse/nfldata/raw/master/data/games.csv' if kind=='schedule' else f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv')
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
     try:
-     result=inspect_feed(HTTPSProvider(url),kind); self.reply(200,dict(result,download_ok=True,year=year))
+     result=inspect_coverage(HTTPSProvider(url),kind,year); self.reply(200,dict(result,download_ok=True,year=year))
     except (URLError,OSError,ValueError) as e: self.reply(200,{'download_ok':False,'error':type(e).__name__,'detail':str(e)[:300]})
     finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/scoreboard' and post:
