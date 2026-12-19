@@ -14,6 +14,7 @@ class Store:
  CREATE TABLE IF NOT EXISTS player_reference(season TEXT, id TEXT, games INTEGER NOT NULL, ppg REAL, PRIMARY KEY(season,id), FOREIGN KEY(season,id) REFERENCES player(season,id));
  CREATE TABLE IF NOT EXISTS invite(season TEXT REFERENCES season(id), token_hash TEXT PRIMARY KEY, name TEXT NOT NULL, UNIQUE(season,name COLLATE NOCASE));
  CREATE TABLE IF NOT EXISTS entry(token_hash TEXT PRIMARY KEY REFERENCES invite(token_hash), payload TEXT NOT NULL, submitted REAL NOT NULL);
+ CREATE TABLE IF NOT EXISTS participant_draft(token_hash TEXT PRIMARY KEY REFERENCES invite(token_hash), payload TEXT NOT NULL, revision INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS audit(season TEXT REFERENCES season(id), at REAL, event TEXT);
  ''')
  @contextmanager
@@ -34,6 +35,25 @@ class Store:
   row=self.db.execute('SELECT deadline,locked,revealed FROM season WHERE id=?',(y,)).fetchone()
   if row is None: raise ValueError('Unknown season')
   return row
+ def read_draft(self,token):
+  h=digest(token)
+  if not self.db.execute('SELECT 1 FROM invite WHERE token_hash=?',(h,)).fetchone(): raise PermissionError('Invalid invitation')
+  row=self.db.execute('SELECT payload,revision FROM participant_draft WHERE token_hash=?',(h,)).fetchone()
+  return dict(**json.loads(row[0]),revision=row[1]) if row else dict(picks={},pred={},revision=0)
+ def save_draft(self,token,picks,pred,revision,now=None):
+  now=time.time() if now is None else now
+  with self.tx():
+   h=digest(token); row=self.db.execute('SELECT season FROM invite WHERE token_hash=?',(h,)).fetchone()
+   if not row: raise PermissionError('Invalid invitation')
+   y=row[0]; deadline,locked,revealed=self.state(y)
+   if locked or revealed or now>=deadline or self.db.execute('SELECT 1 FROM entry WHERE token_hash=?',(h,)).fetchone(): raise ValueError('Draft closed')
+   if type(revision) is not int or revision!=self.read_draft(token)['revision']: raise ValueError('Draft changed on another device. Reload before saving.')
+   teams={r[0] for r in self.db.execute('SELECT code FROM team WHERE season=?',(y,))}; slots={t+'-'+side for t in teams|{'AFC','NFC'} for side in 'OD'}
+   pool={r[0] for r in self.db.execute('SELECT id FROM player WHERE season=?',(y,))}
+   if not isinstance(picks,dict) or not set(picks)<=slots or any(not isinstance(v,str) or (v and v not in pool) for v in picks.values()): raise ValueError('Invalid draft picks')
+   if not isinstance(pred,dict) or not set(pred)<={'AFC','NFC'} or any(not isinstance(v,str) or (v and (v not in teams or conf(v)!=k)) for k,v in pred.items()): raise ValueError('Invalid draft predictions')
+   self.db.execute('INSERT INTO participant_draft VALUES (?,?,?) ON CONFLICT(token_hash) DO UPDATE SET payload=excluded.payload,revision=excluded.revision',(h,json.dumps(dict(picks=picks,pred=pred)),revision+1))
+   return dict(revision=revision+1)
  def submit(self,token,picks,pred,now=None):
   now=time.time() if now is None else now
   with self.tx():
@@ -50,7 +70,7 @@ class Store:
     if t and s=='O': counts[pos]+=1
    if counts!=OFF: raise ValueError('Incorrect offensive quotas')
    if not isinstance(pred,dict) or set(pred)!={'AFC','NFC'} or any(not isinstance(t,str) or t not in teams or conf(t)!=c for c,t in pred.items()): raise ValueError('Invalid predictions')
-   self.db.execute('INSERT INTO entry VALUES (?,?,?)',(h,json.dumps({'picks':picks,'pred':pred}),now)); self.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,now,'Entry submitted'))
+   self.db.execute('INSERT INTO entry VALUES (?,?,?)',(h,json.dumps({'picks':picks,'pred':pred}),now)); self.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,now,'Entry submitted')); self.db.execute('DELETE FROM participant_draft WHERE token_hash=?',(h,))
  def reveal(self,y,now=None):
   now=time.time() if now is None else now
   with self.tx():

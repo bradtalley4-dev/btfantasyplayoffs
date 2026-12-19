@@ -63,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
     self.send_response(401); self.send_header('WWW-Authenticate','Basic realm="Private staging"'); self.send_header('Cache-Control','no-store'); self.end_headers(); return
   if not post and self.path=='/':
    b=HTML.encode(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b); return
-  if (post or self.path.startswith('/api/admin/') or self.path=='/api/me') and not LIMITER.allow(self.client_address[0]):
+  if (post or self.path.startswith('/api/admin/') or self.path in ('/api/me','/api/draft')) and not LIMITER.allow(self.client_address[0]):
    self.reply(429,{'error':'Too many requests; retry later'}); return
   s=Store(DB)
   try:
@@ -105,6 +105,10 @@ class Handler(BaseHTTPRequestHandler):
    elif self.path=='/api/admin/pool-restore' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     self.reply(200,POOL_APPROVAL.restore(d.get('draft_token'),d.get('ids')))
+   elif self.path=='/api/admin/publication-check' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from publication_check import run
+    self.reply(200,run())
    elif self.path=='/api/admin/pool-publish' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     self.reply(201,POOL_APPROVAL.publish(s,d.get('draft_token'),d.get('deadline'),d.get('confirmed')))
@@ -149,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
     elif self.path.endswith('/archive'): s.archive_season(d['season'],d.get('confirmed'))
     else: s.import_legacy(d['label'],d['rows'])
     self.reply(201,{'message':'Saved'})
+   elif self.path=='/api/draft':
+    self.reply(200,s.save_draft(token,d.get('picks'),d.get('pred'),d.get('revision')) if post else s.read_draft(token))
    elif self.path=='/api/submit' and post:
     s.submit(token,d.get('picks'),d.get('pred')); self.reply(201,{'message':'Entry received and locked'})
    elif (m:=re.fullmatch(r"/api/dashboard/(\d{4})",self.path)) and not post: self.reply(200,s.dashboard(m[1]))
