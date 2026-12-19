@@ -92,13 +92,13 @@ class Handler(BaseHTTPRequestHandler):
     from updates import HTTPSProvider
     from urllib.error import URLError
     kind=d.get('kind'); year=d.get('year')
-    if kind not in ('schedule','stats','replay') or type(year) is not int or not 1999<=year<=2026: raise ValueError('Invalid feed or NFL season')
+    if kind not in ('schedule','stats','replay','refresh-replay') or type(year) is not int or not 1999<=year<=2026: raise ValueError('Invalid feed or NFL season')
     url=('https://github.com/nflverse/nfldata/raw/master/data/games.csv' if kind=='schedule' else f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv')
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
     try:
-     if kind=='replay':
+     if kind in ('replay','refresh-replay'):
       from cloud_replay import replay
-      result=replay(HTTPSProvider('https://github.com/nflverse/nfldata/raw/master/data/games.csv'),HTTPSProvider(url),year)
+      result=replay(HTTPSProvider('https://github.com/nflverse/nfldata/raw/master/data/games.csv'),HTTPSProvider(url),year,exercise_refresh=kind=='refresh-replay')
      else: result=inspect_coverage(HTTPSProvider(url),kind,year)
      self.reply(200,dict(result,download_ok=True,year=year))
     except (URLError,OSError,ValueError) as e: self.reply(200,{'download_ok':False,'error':type(e).__name__,'detail':str(e)[:300]})
