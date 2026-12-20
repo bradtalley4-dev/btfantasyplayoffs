@@ -1,0 +1,5 @@
+# Consolidated private staging release 192
+
+Download a database backup from the commissioner panel before deploying. Free Render storage may be lost on redeployment. Extract this ZIP and upload the files at the repository root, replacing matching files. Do not upload credentials or databases. Keep existing BT_ADMIN, BT_STAGING_SECRET and BT_BDL_API_KEY values unchanged. Keep BT_MODE=staging. Leave BT_AUTO_STATS_SEASON, BT_AUTO_LIVE_SEASON, BT_AUTO_POSTGAME_RECONCILE and BT_AUTO_LIVE_GAME_STATUS unset for initial testing. Set BT_PUBLIC_PREVIEW=1 only when ready to test provisional views within private staging. Deploy the latest commit, check /healthz, sign in and check the commissioner panels. Do not publish actual competition scores during testing.
+
+Local validation: 99 unittest tests passed, including real HTTP preview/publication/dashboard round trip against a disposable synthetic database. Browser rendering, remote providers and cloud deployment are not verified by these tests. Existing SQLite ResourceWarnings remain.

@@ -11,24 +11,31 @@ import unicodedata
 def name_key(name):
     return "".join(c for c in unicodedata.normalize("NFKD",str(name or "")).casefold() if c.isalnum())
 
+def suffix_key(name):
+    import re
+    return name_key(re.sub(r"(?:\s+|,\s*)(?:jr|sr|ii|iii|iv|v)\.?$", "", str(name or ""), flags=re.I))
+
 def suggestions(rows, ref, reviewed):
-    """Suggest exact name/team matches for human review only."""
+    """Unique name/team matches, including suffix variants, for review only."""
     out=[]
     for row in rows:
-        pid=str(row["player_id"])
+        pid=str(row['player_id'])
         if pid in reviewed: continue
-        name=name_key(row.get("player_name"))
+        name=suffix_key(row.get('player_name'))
         if not name: continue
-        candidates=[p for (_,p),r in ref.items() if canonical(r["team"])==canonical(row["team"]) and name==name_key(r.get("player_display_name")) and p not in reviewed.values()]
-        if len(candidates)==1: out.append(dict(provider_id=pid,reference_id=candidates[0],name=row["player_name"],team=row["team"]))
+        team=canonical(row['team'])
+        candidates=[p for (_,p),r in ref.items() if canonical(r['team'])==team and name==suffix_key(r.get('player_display_name')) and p not in reviewed.values()]
+        peers=[r for r in rows if canonical(r['team'])==team and suffix_key(r.get('player_name'))==name]
+        if len(candidates)==1 and len(peers)==1:
+            out.append(dict(provider_id=pid,reference_id=candidates[0],name=row['player_name'],team=row['team']))
     return out
 
 
-def run(year, game, external_game, player_map, *, client=None, source=None):
+def run(year, game, external_game, player_map, *, client=None, source=None, review_path=None):
     if type(year) is not int or not 2023 <= year <= 2026: raise ValueError('Select a supported historical season')
     if not isinstance(game,str) or not game.startswith(str(year)+'_'): raise ValueError('Invalid reference game')
     if not isinstance(external_game,str) or (external_game and not external_game.isdigit()): raise ValueError('Invalid provider game ID')
-    if not isinstance(player_map,dict) or len(player_map)>300 or any(not isinstance(k,str) or not k.isdigit() or not isinstance(v,str) or not v for k,v in player_map.items()): raise ValueError('Invalid reviewed player mapping')
+    if not isinstance(player_map,dict) or len(player_map)>10000 or any(not isinstance(k,str) or not k.isdigit() or not isinstance(v,str) or not v for k,v in player_map.items()): raise ValueError('Invalid reviewed player mapping')
     source=source or HTTPSProvider(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv')
     client=client or Client()
     with tempfile.TemporaryDirectory() as tmp:
@@ -38,8 +45,15 @@ def run(year, game, external_game, player_map, *, client=None, source=None):
     automatic=not external_game
     if automatic: external_game=client.find_game(game)
     rows=client.game_stats(external_game)
+    player_map={k:v for k,v in player_map.items() if k in {str(r["player_id"]) for r in rows}}
     accepted,unresolved=translate(rows,player_map,{external_game:game},ref)
     result=compare(ref,accepted)
+    if review_path is not None:
+        from contextlib import closing
+        from reconciliation_store import ReviewStore
+        with closing(ReviewStore(review_path)) as store:
+            result['review_snapshots']={r['player_id']:store.stage(str(year),game,r['player_id'],r['stats'],ref[(game,r['player_id'])]) for r in accepted}
+
     from collections import Counter
     from provider_diagnostic import number
     result['raw_positions']=dict(Counter(str(r.get('position')) for r in rows))

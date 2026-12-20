@@ -1,0 +1,48 @@
+"""Explicit, revision-bound publication of reviewed final-game statistics."""
+import json, hashlib, time
+from scoring import BASE, D
+from reconciliation_store import ReviewStore
+from provisional import player_preview
+from scoreboard import games
+
+def _plan(store, season, game):
+    if not store.state(season)[1] or store.archived(season):
+        raise ValueError('Season must be locked and unarchived')
+    match=next((g for g in games(store,season) if g['game']==game),None)
+    if not match or match['status']!='final': raise ValueError('Final game required')
+    review=ReviewStore.__new__(ReviewStore); review.db=store.db
+    pool=dict(store.db.execute('SELECT id,pos FROM player WHERE season=? AND team IN (?,?)',(season,match['home'],match['away'])))
+    rows={}; blocked=[]
+    for p in pool:
+        snap=review.get(season,game,p)
+        if not snap: continue
+        result=player_preview(snap,pool[p],store.rules(season))
+        if not result['complete']: blocked.append(p); continue
+        values={**snap['values'],**{k:v['value'] for k,v in snap['decisions'].items()}}
+        if any(not D(values[k]).is_finite() for k in BASE): raise ValueError('Nonfinite statistic')
+        rows[p]=dict(revision=snap['revision'],values={k:str(D(values[k])) for k in BASE})
+    absent=sorted(set(pool)-set(rows)-set(blocked))
+    old=dict(store.db.execute('SELECT player,values_json FROM stat WHERE season=? AND game=?',(season,game)))
+    payload=dict(season=season,game=game,rows=rows,blocked=sorted(blocked),absent=absent,existing=old,scoreboard=match)
+    digest=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
+    return payload,digest
+
+def inspect(store,season,game):
+    with store.tx():
+        plan,digest=_plan(store,season,game)
+        return dict(token=digest,ready=bool(plan['rows']) and not plan['blocked'],records=len(plan['rows']),blocked=plan['blocked'],absent=plan['absent'],coverage_verified=False)
+
+def publish(store,season,game,token,*,confirmed=False,coverage_reviewed=False,reason=''):
+    if confirmed is not True or coverage_reviewed is not True or not isinstance(reason,str) or not reason.strip() or len(reason)>1000:
+        raise ValueError('Explicit confirmation, coverage review and reason required')
+    with store.tx():
+        plan,digest=_plan(store,season,game)
+        if token!=digest: raise ValueError('Stale publication preview')
+        if not plan['rows'] or plan['blocked']: raise ValueError('Incomplete review')
+        changed=0
+        for p,row in plan['rows'].items():
+            values=row['values']; old=json.loads(plan['existing'].get(p,'{}'))
+            if set(old)==set(values) and all(D(old[k])==D(v) for k,v in values.items()): continue
+            store.db.execute('INSERT OR REPLACE INTO stat VALUES (?,?,?,?)',(season,game,p,json.dumps(values,sort_keys=True))); changed+=1
+        store.db.execute('INSERT INTO audit VALUES (?,?,?)',(season,time.time(),json.dumps(dict(event='Reviewed game publication',game=game,token=token,changed=changed,reason=reason.strip(),absent=plan['absent']))))
+        return dict(changed=changed,records=len(plan['rows']),coverage_verified=False)

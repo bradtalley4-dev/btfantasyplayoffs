@@ -135,12 +135,38 @@ class Handler(BaseHTTPRequestHandler):
    elif self.path=='/api/admin/pool-publish' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     self.reply(201,POOL_APPROVAL.publish(s,d.get('draft_token'),d.get('deadline'),d.get('confirmed')))
+   elif self.path=='/api/admin/provider-identities' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from registry_workflow import approve
+    self.reply(200,approve(DB,d.get('external'),d.get('reference'),d.get('confirmed')))
+   elif (m:=re.fullmatch(r'/api/admin/provisional-standings/(\d{4})',self.path)) and not post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from provisional_dashboard import dashboard
+    self.reply(200,dashboard(s,DB,m[1]))
+   elif self.path in ('/api/admin/game-publication-preview','/api/admin/game-publication') and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from official_publication import inspect,publish
+    y=d.get('season'); g=d.get('game')
+    if not isinstance(y,str) or not re.fullmatch(r'\d{4}',y) or not isinstance(g,str) or not 0<len(g)<=100: raise ValueError('Invalid season or game')
+    if self.path.endswith('-preview'): self.reply(200,inspect(s,y,g))
+    else: self.reply(200,publish(s,y,g,d.get('token'),confirmed=d.get('confirmed'),coverage_reviewed=d.get('coverage_reviewed'),reason=d.get('reason')))
+   elif self.path=='/api/admin/provider-review' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    if d.get('confirmed') is not True: raise ValueError('Explicit review confirmation required')
+    from contextlib import closing
+    from reconciliation_store import ReviewStore
+    with closing(ReviewStore(DB)) as review:
+     self.reply(200,review.decide(str(d.get('year')),d.get('game'),d.get('player'),d.get('revision'),d.get('category'),d.get('source'),d.get('reason')))
    elif self.path=='/api/admin/provider-compare' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
     try:
      from provider_workflow import run
-     self.reply(200,run(d.get('year'),d.get('game'),d.get('provider_game'),d.get('player_map')))
+     mapping=d.get('player_map')
+     if d.get('reuse_approved') is True:
+      from registry_workflow import merged
+      mapping=merged(DB,mapping)
+     self.reply(200,run(d.get('year'),d.get('game'),d.get('provider_game'),mapping,**({'review_path':DB} if d.get('stage_review') is True else {})))
     except (RuntimeError,OSError): self.reply(503,{'error':'Provider or reference retrieval failed; no standings changed'})
     finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/feed-diagnostic' and post:
@@ -164,6 +190,15 @@ class Handler(BaseHTTPRequestHandler):
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from coverage_review import coverage
     self.reply(200,coverage(s,m[1]))
+   elif (m:=re.fullmatch(r'/api/admin/live-status/(\d{4})',self.path)) and not post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from live_scheduler import status as live_status
+    self.reply(200,live_status(DB,m[1]))
+   elif self.path=='/api/admin/refresh-live' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from live_scheduler import run
+    try: self.reply(200,run(DB,d.get('season')))
+    except OSError: self.reply(503,{'error':'Live feed unavailable'})
    elif self.path=='/api/admin/refresh-stats' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from active_updates import refresh
@@ -188,6 +223,9 @@ class Handler(BaseHTTPRequestHandler):
     self.reply(200,s.save_draft(token,d.get('picks'),d.get('pred'),d.get('revision')) if post else s.read_draft(token))
    elif self.path=='/api/submit' and post:
     s.submit(token,d.get('picks'),d.get('pred')); self.reply(201,{'message':'Entry received and locked','receipt':s.receipt(token)})
+   elif (m:=re.fullmatch(r'/api/provisional-standings/(\d{4})',self.path)) and not post:
+    from public_preview import public_preview
+    self.reply(200,public_preview(s,DB,m[1],os.getenv('BT_PUBLIC_PREVIEW')=='1'))
    elif (m:=re.fullmatch(r"/api/dashboard/(\d{4})",self.path)) and not post: self.reply(200,s.dashboard(m[1]))
    elif (m:=re.fullmatch(r"/api/standings/(\d{4})",self.path)) and not post: self.reply(200,s.standings(m[1]))
    elif (m:=re.fullmatch(r'/api/public/(\d{4})',self.path)) and not post: self.reply(200,s.public(m[1]))
@@ -249,4 +287,10 @@ if __name__=='__main__':
   if not re.fullmatch(r'20[0-9]{2}',y) or int(y)>time.gmtime().tm_year or interval<300: raise SystemExit('Invalid automatic statistics configuration')
   s=Store(DB); s.state(y); s.db.close()
   threading.Thread(target=loop,args=(DB,y,interval,threading.Event()),kwargs={"include_schedule":True},daemon=True).start()
+ if os.environ.get('BT_AUTO_LIVE_SEASON'):
+  from live_scheduler import loop as live_loop
+  y=os.environ['BT_AUTO_LIVE_SEASON']; interval=int(os.environ.get('BT_AUTO_LIVE_INTERVAL','900'))
+  if not re.fullmatch(r'20[0-9]{2}',y) or int(y)>time.gmtime().tm_year or interval<300: raise SystemExit('Invalid live refresh configuration')
+  s=Store(DB); s.state(y); s.db.close()
+  threading.Thread(target=live_loop,args=(DB,y,interval,threading.Event()),daemon=True).start()
  ThreadingHTTPServer((os.environ.get('BT_HOST','127.0.0.1'),int(os.environ.get('PORT','8000'))),Handler).serve_forever()

@@ -49,7 +49,7 @@ class Client:
             except (urllib.error.URLError,TimeoutError):
                 if attempt==2: raise RuntimeError('Provider connection failed') from None
                 self.sleep(2**attempt)
-    def find_game(self, reference_game):
+    def find_game_row(self, reference_game):
         from identity import canonical
         year,week,away,home=reference_game.split('_')
         params={'seasons[]':[year],'postseason':'true','per_page':100}
@@ -59,14 +59,17 @@ class Client:
             for row in page['data']:
                 if str(row.get('season'))!=year or row.get('postseason') is not True: continue
                 if canonical(row['visitor_team']['abbreviation'])==canonical(away) and canonical(row['home_team']['abbreviation'])==canonical(home):
-                    matches.append(str(row['id']))
+                    matches.append(row)
             cursor=page['meta'].get('next_cursor')
             if cursor is None: break
             if not isinstance(cursor,(int,str)) or cursor in seen: raise ValueError('Invalid game pagination cursor')
             seen.add(cursor); params['cursor']=cursor
         else: raise ValueError('Game pagination limit exceeded')
-        if len(matches)!=1 or not matches[0].isdigit(): raise ValueError('No unique postseason game match; enter reviewed provider game ID')
+        if len(matches)!=1 or not str(matches[0]['id']).isdigit(): raise ValueError('No unique postseason game match; enter reviewed provider game ID')
         return matches[0]
+
+    def find_game(self, reference_game):
+        return str(self.find_game_row(reference_game)['id'])
 
     def game_stats(self,game_id):
         if not str(game_id).isdigit(): raise ValueError('Invalid provider game ID')
