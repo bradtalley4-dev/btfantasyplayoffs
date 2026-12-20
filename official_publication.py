@@ -23,14 +23,19 @@ def _plan(store, season, game):
         rows[p]=dict(revision=snap['revision'],values={k:str(D(values[k])) for k in BASE})
     absent=sorted(set(pool)-set(rows)-set(blocked))
     old=dict(store.db.execute('SELECT player,values_json FROM stat WHERE season=? AND game=?',(season,game)))
-    payload=dict(season=season,game=game,rows=rows,blocked=sorted(blocked),absent=absent,existing=old,scoreboard=match)
+    selected={}
+    for raw, in store.db.execute("SELECT e.payload FROM entry e JOIN invite i USING(token_hash) WHERE i.season=?",(season,)):
+        for pid in set(json.loads(raw)["picks"].values()):
+            selected[pid]=selected.get(pid,0)+1
+    absent_details=[dict(id=p,name=name,team=team,position=pos,entries_affected=selected.get(p,0),previously_published=p in old) for p,name,team,pos in store.db.execute("SELECT id,name,team,pos FROM player WHERE season=? ORDER BY team,name,id",(season,)) if p in absent]
+    payload=dict(absent_details=absent_details,season=season,game=game,rows=rows,blocked=sorted(blocked),absent=absent,existing=old,scoreboard=match)
     digest=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
     return payload,digest
 
 def inspect(store,season,game):
     with store.tx():
         plan,digest=_plan(store,season,game)
-        return dict(token=digest,ready=bool(plan['rows']) and not plan['blocked'],records=len(plan['rows']),blocked=plan['blocked'],absent=plan['absent'],coverage_verified=False)
+        return dict(token=digest,ready=bool(plan['rows']) and not plan['blocked'],records=len(plan['rows']),blocked=plan['blocked'],absent=plan['absent'],absent_details=plan['absent_details'],selected_absent_count=sum(d['entries_affected']>0 for d in plan['absent_details']),coverage_verified=False)
 
 def publish(store,season,game,token,*,confirmed=False,coverage_reviewed=False,reason=''):
     if confirmed is not True or coverage_reviewed is not True or not isinstance(reason,str) or not reason.strip() or len(reason)>1000:

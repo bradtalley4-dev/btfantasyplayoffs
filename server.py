@@ -157,6 +157,17 @@ class Handler(BaseHTTPRequestHandler):
     from reconciliation_store import ReviewStore
     with closing(ReviewStore(DB)) as review:
      self.reply(200,review.decide(str(d.get('year')),d.get('game'),d.get('player'),d.get('revision'),d.get('category'),d.get('source'),d.get('reason')))
+   elif self.path=='/api/admin/isolated-live-test' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    year=d.get('year'); game=d.get('game'); mapping=d.get('player_map',{})
+    if type(year) is not int or not 2023<=year<=2026 or not isinstance(game,str) or not re.fullmatch(str(year)+r'_(19|20|21|22)_[A-Z]{2,3}_[A-Z]{2,3}',game) or not isinstance(mapping,dict) or len(mapping)>1000 or any(not isinstance(k,str) or not k.isdigit() or not isinstance(v,str) for k,v in mapping.items()): raise ValueError('Invalid diagnostic inputs')
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
+    try:
+     from isolated_live_test import run
+     from updates import HTTPSProvider
+     self.reply(200,run(year,game,HTTPSProvider(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv'),reviewed=mapping))
+    except (RuntimeError,OSError): self.reply(503,{'error':'Provider or reference retrieval failed; no standings changed'})
+    finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/provider-compare' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return

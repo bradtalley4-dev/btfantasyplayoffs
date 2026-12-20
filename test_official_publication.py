@@ -13,7 +13,7 @@ class PublicationTest(unittest.TestCase):
    try:
     y='2099'; g='game'; s.close(y); s.reveal(y); p=s.public(y)[0]['picks']['BUF-O']
     save(s,y,dict(game=g,round='WC',home='BUF',away='DEN',status='final',home_score=20,away_score=10))
-    zero=dict.fromkeys(BASE,0); r.stage(y,g,p,zero,zero); a=inspect(s,y,g); self.assertTrue(a['ready']); self.assertTrue(a['absent'])
+    zero=dict.fromkeys(BASE,0); r.stage(y,g,p,zero,zero); a=inspect(s,y,g); self.assertTrue(a['ready']); self.assertTrue(a['absent']); self.assertEqual(set(a['absent']),{d['id'] for d in a['absent_details']}); self.assertGreater(a['selected_absent_count'],0); self.assertTrue(all(d['name'] and d['team'] for d in a['absent_details']))
     with self.assertRaises(ValueError): publish(s,y,g,a['token'])
     vals=dict(zero,rushing_yards=100); r.stage(y,g,p,vals,vals)
     kw=dict(confirmed=True,coverage_reviewed=True,reason='Reviewed box score')

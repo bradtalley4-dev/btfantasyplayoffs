@@ -1,9 +1,17 @@
 """Offline nflverse snapshot adapter. Does not claim live coverage or finality."""
 import csv, math, argparse, json, time
 from collections import Counter
+from decimal import Decimal, InvalidOperation
 from lifecycle import LifecycleStore
 from scoring import BASE
 from identity import resolve, player_id
+
+def equivalent_stats(old, new):
+    """Compare numeric values, not JSON number/string representation."""
+    try:
+        return set(old)==set(new) and all(not isinstance(old[k], bool) and Decimal(str(old[k])).is_finite() and Decimal(str(old[k]))==Decimal(str(new[k])) for k in new)
+    except (InvalidOperation, TypeError, ValueError):
+        return False
 
 def ingest(store, season, path, *, partial=False, player_map=None):
     pool={p['id']:p for p in store.pool(season)}
@@ -50,7 +58,7 @@ def ingest(store, season, path, *, partial=False, player_map=None):
             store.db.execute('INSERT OR IGNORE INTO game VALUES (?,?,?,?,?)',(season,game,*meta))
         for (game,p),stats in records.items():
             old=store.db.execute('SELECT values_json FROM stat WHERE season=? AND game=? AND player=?',(season,game,p)).fetchone()
-            if old and json.loads(old[0])==stats:
+            if old and equivalent_stats(json.loads(old[0]),stats):
                 changes['unchanged']+=1; continue
             changes['corrected' if old else 'new']+=1
             store.db.execute('INSERT OR REPLACE INTO stat VALUES (?,?,?,?)',(season,game,p,json.dumps(stats)))
