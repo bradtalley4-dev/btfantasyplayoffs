@@ -14,7 +14,7 @@ from integrity import review
 from scoring import BASE, ROUNDS
 POS={**{p:p for p in OFF},**{p:'DL' for p in ('DE','DT','NT','DL')},**{p:'LB' for p in ('LB','OLB','MLB','ILB')},**{p:'DB' for p in ('CB','FS','SS','S','SAF','DB')}}
 
-def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False):
+def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, exercise_hybrid=False):
     y=str(year)
     with tempfile.TemporaryDirectory() as tmp:
         sp,pp=Path(tmp)/'schedule.csv',Path(tmp)/'stats.csv'
@@ -30,7 +30,7 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False):
             if p in pool and (pool[p]['team'],pool[p]['pos'])!=(t,pos): conflicts.add(p)
             pool[p]=item
         for p in conflicts: pool.pop(p,None)
-        players=sorted(pool.values(),key=lambda p:p['id']); rng=random.Random(42); s=LifecycleStore(str(Path(tmp)/'replay.db') if exercise_refresh else ':memory:')
+        players=sorted(pool.values(),key=lambda p:p['id']); rng=random.Random(42); s=LifecycleStore(str(Path(tmp)/'replay.db') if exercise_refresh or exercise_hybrid else ':memory:')
         try:
             s.new_season(y,time.time()+3600,teams,players); entries=[]
             for i in range(12):
@@ -41,7 +41,7 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False):
                     for side,group in [('O',OFF),('D',DEF)]: picks[c+'-'+side]=rng.choice([p['id'] for p in players if conf(p['team'])==c and p['pos'] in group and p['id'] not in picks.values()])
                 pred={c:rng.choice([t for t in teams if conf(t)==c]) for c in ('AFC','NFC')}; name=f'Replay {i+1:02}'; s.submit(s.invite(y,name),picks,pred); entries.append((name,picks,pred))
             s.close(y); s.reveal(y)
-            refresh_check=None
+            refresh_check=None; hybrid_check=None
             if exercise_refresh:
                 from active_updates import refresh, refresh_schedule
                 from coverage_review import coverage
@@ -55,6 +55,12 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False):
                 if first_refresh!=s.standings(y) or repeated['changes']['unchanged']!=report['records'] or repeated['changes']['new'] or repeated['changes']['corrected'] or not before['selected_missing_count'] or after['missing_count']>=before['missing_count']:
                     raise ValueError('Active refresh regression failed')
                 refresh_check=dict(before=before['missing_count'],after=after['missing_count'],selected_before=before['selected_missing_count'],selected_after=after['selected_missing_count'],repeat_changes=repeated['changes'],isolated=True)
+            elif exercise_hybrid:
+                from historical_hybrid import exercise
+                hybrid_check=exercise(s,str(Path(tmp)/'replay.db'),y,sp,pp)
+                hybrid_standings=s.standings(y)
+                report=ingest(s,y,pp)
+                if hybrid_standings!=s.standings(y): raise ValueError('Hybrid publication differs from direct import')
             else: report=ingest(s,y,pp)
             schedule(s,y,sp,trust_results=True); first=s.standings(y)
             ingest(s,y,pp); schedule(s,y,sp,trust_results=True)
@@ -74,5 +80,5 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False):
                 if [D(str(x['rounds'][r])) for r in ROUNDS]+[D(str(x['bonus'])),D(str(x['total']))]!=e+[sum(e)]: raise ValueError('Reference score mismatch')
             check=review(s,y)
             if not check['ready']: raise ValueError('Bracket reconciliation failed: '+str(check['errors']))
-            return dict(year=year,matched_games=13,entries=len(entries),eligible_players=len(players),excluded_conflicting_players=len(conflicts),import_report=report,repeat_import_unchanged=True,reference_scores_match=True,bracket_check=check,standings=first,official_database_changed=False,provider_accuracy_verified=False,active_refresh_check=refresh_check)
+            return dict(year=year,matched_games=13,entries=len(entries),eligible_players=len(players),excluded_conflicting_players=len(conflicts),import_report=report,repeat_import_unchanged=True,reference_scores_match=True,bracket_check=check,standings=first,official_database_changed=False,provider_accuracy_verified=False,active_refresh_check=refresh_check,hybrid_check=hybrid_check if exercise_hybrid else None)
         finally: s.db.close()
