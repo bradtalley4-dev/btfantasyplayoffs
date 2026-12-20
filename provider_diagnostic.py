@@ -7,7 +7,8 @@ from pool_draft import POSITIONS, EXCLUDED
 from identity import canonical
 
 def normalize_position(value):
-    return POSITIONS.get(str(value or "").strip().upper())
+    key=" ".join(str(value or "").upper().split())
+    return POSITIONS.get(key) or {"QUARTERBACK":"QB","RUNNING BACK":"RB","WIDE RECEIVER":"WR","TIGHT END":"TE","DEFENSIVE END":"DL","DEFENSIVE TACKLE":"DL","LINEBACKER":"LB","CORNERBACK":"DB","SAFETY":"DB","PUNTER":"P","PLACE KICKER":"K"}.get(key)
 
 def number(v):
     if v is None or v=='': return None
@@ -42,6 +43,7 @@ def compare(ref, snapshots, approved_positions=None):
         if not rules and str(raw).strip().upper() in EXCLUDED and key[1] not in approved_positions: counts['ineligible_position']+=1
         provider_pos=normalize_position(s.get('position'))
         if provider_pos is None: counts['provider_position_unknown']+=1
+        elif provider_pos in EXCLUDED: counts['provider_position_ineligible']+=1
         elif pos is not None and provider_pos!=pos: counts['position_disagreement']+=1
         delta=Decimal(0); complete=True; changes={}
         for k in BASE:

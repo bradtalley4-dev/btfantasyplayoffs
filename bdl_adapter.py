@@ -10,11 +10,12 @@ def normalize(row):
     stats=dict.fromkeys(BASE)
     for target,source in FIELDS.items():
         v=number(row.get(source)); stats[target]=str(v) if v is not None else None
-    # Do not infer ambiguous recovery or touchdown categories.
+    # Candidate components are diagnostic only; never silently fill nulls.
+    candidates={k: (str(v) if (v:=number(row.get(k))) is not None else None) for k in ("fumbles_recovered","fumbles_touchdowns","interception_touchdowns","kick_return_touchdowns","punt_return_touchdowns")}
     total=number(row.get('total_tackles')); solo=number(row.get('solo_tackles'))
     if total is not None and solo is not None and total>=solo>=0:
         stats['def_tackle_assists']=str(total-solo)
-    return dict(player_id=str(row['player']['id']),game_id=str(row['game']['id']),team=row['team']['abbreviation'],position=row['player'].get('position'),raw_field_states={k:('null' if v is None else 'present') for k,v in row.items() if k not in ('player','game','team')},player_name=' '.join(str(row['player'].get(k) or '') for k in ('first_name','last_name')).strip(),stats=stats)
+    return dict(player_id=str(row['player']['id']),game_id=str(row['game']['id']),team=row['team']['abbreviation'],position=row['player'].get('position'),candidate_components=candidates,raw_field_states={k:('null' if v is None else 'present') for k,v in row.items() if k not in ('player','game','team')},player_name=' '.join(str(row['player'].get(k) or '') for k in ('first_name','last_name')).strip(),stats=stats)
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None

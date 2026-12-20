@@ -10,3 +10,10 @@ class Coverage(unittest.TestCase):
  def test_raw_states(self):
     r=normalize(dict(player={'id':1},game={'id':2},team={'abbreviation':'BUF'},solo_tackles=None,total_tackles=0))
     self.assertEqual(r['raw_field_states'],{'solo_tackles':'null','total_tackles':'present'}); self.assertIsNone(r['stats']['def_tackles_solo'])
+ def test_full_positions(self):
+    from provider_diagnostic import normalize_position
+    for raw,expected in [('Linebacker','LB'),('Defensive End','DL'),('Place kicker','K'),('Wide Receiver','WR'),('Safety','DB'),('Punter','P')]:
+        self.assertEqual(normalize_position(raw),expected)
+ def test_candidate_not_scored(self):
+    r=normalize(dict(player={'id':1},game={'id':2},team={'abbreviation':'BUF'},fumbles_recovered=1,interception_touchdowns=1,kick_return_touchdowns=None))
+    self.assertEqual(r['candidate_components']['fumbles_recovered'],'1'); self.assertIsNone(r['stats']['fumble_recovery_opp']); self.assertIsNone(r['stats']['def_tds']); self.assertIsNone(r['candidate_components']['kick_return_touchdowns'])

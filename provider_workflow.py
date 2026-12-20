@@ -45,5 +45,15 @@ def run(year, game, external_game, player_map, *, client=None, source=None):
     result['raw_positions']=dict(Counter(str(r.get('position')) for r in rows))
     result['raw_field_coverage']={k:dict(Counter(r.get('raw_field_states',{}).get(k,'absent') for r in rows)) for k in sorted({k for r in rows for k in r.get('raw_field_states',{})})}
     result['missing_nonzero_reference']=[dict(player_id=r['player_id'],name=ref[(r['game_id'],r['player_id'])].get('player_display_name'),category=k,reference=str(number(ref[(r['game_id'],r['player_id'])][k]))) for r in accepted for k,v in r['stats'].items() if v is None and number(ref[(r['game_id'],r['player_id'])][k]) not in (None,0)]
+    # Include candidate values alongside reference values, without promoting them to scoring stats.
+    result['candidate_events']=[]
+    for r in accepted:
+        refrow=ref[(r['game_id'],r['player_id'])]
+        components=r.get('candidate_components',{})
+        targets=('fumble_recovery_opp','def_tds','special_teams_tds','punt_return_yards')
+        if any(number(v) not in (None,0) for v in components.values()) or any(number(refrow[k]) not in (None,0) for k in targets):
+            result['candidate_events'].append(dict(player_id=r['player_id'],name=refrow.get('player_display_name'),components=components,reference={k:refrow[k] for k in targets},provider_punt_return_yards=r['stats'].get('punt_return_yards')))
+    result['null_reference_zero_counts']={k:sum(r['stats'].get(k) is None and number(ref[(r['game_id'],r['player_id'])][k])==0 for r in accepted) for k in result['categories']}
+    result['reference_only_details']=[dict(player_id=p,name=ref[(g,p)].get('player_display_name'),position=ref[(g,p)].get('position'),nonzero={k:ref[(g,p)][k] for k in result['categories'] if number(ref[(g,p)][k]) not in (None,0)}) for g,p in result['reference_only']]
     result.update(mapping_suggestions=suggestions(rows,ref,player_map),raw_provider_records=len(rows),unresolved=unresolved,official_database_changed=False,reference_game=game,provider_game=external_game,automatic_game_match=automatic)
     return result
