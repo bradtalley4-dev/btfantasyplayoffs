@@ -40,7 +40,9 @@ def compare(ref, snapshots, approved_positions=None):
         matched.add(key); counts['matched']+=1
         raw=r.get('position',s.get('position')); pos=normalize_position(approved_positions.get(key[1],raw)); rules=RULES.get(pos);
         if not rules and str(raw).strip().upper() in EXCLUDED and key[1] not in approved_positions: counts['ineligible_position']+=1
-        if normalize_position(s.get('position'))!=pos: counts['position_disagreement']+=1
+        provider_pos=normalize_position(s.get('position'))
+        if provider_pos is None: counts['provider_position_unknown']+=1
+        elif pos is not None and provider_pos!=pos: counts['position_disagreement']+=1
         delta=Decimal(0); complete=True; changes={}
         for k in BASE:
             a=number(r[k]); b=number(s['stats'].get(k))
@@ -53,7 +55,7 @@ def compare(ref, snapshots, approved_positions=None):
         if not complete: counts['incomplete']+=1
         if not rules: counts['unknown_scoring_position']+=1
         if changes or not complete or not rules:
-            differences.append(dict(game_id=key[0],player_id=key[1],changes=changes,complete=complete,point_delta=str(delta) if complete and rules else None))
+            differences.append(dict(game_id=key[0],player_id=key[1],changes=changes,complete=complete,point_delta=str(delta) if complete and rules else None, comparable_point_delta=str(delta) if rules else None))
     return dict(reference_records=len(ref),provider_records=len(seen),counts=dict(counts),categories={k:dict(v) for k,v in categories.items()},unmatched=unmatched,reference_only=sorted(set(ref)-matched),differences=differences,provider_accuracy_verified=False)
 
 def main():

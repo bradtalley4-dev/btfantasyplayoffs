@@ -14,7 +14,7 @@ def normalize(row):
     total=number(row.get('total_tackles')); solo=number(row.get('solo_tackles'))
     if total is not None and solo is not None and total>=solo>=0:
         stats['def_tackle_assists']=str(total-solo)
-    return dict(player_id=str(row['player']['id']),game_id=str(row['game']['id']),team=row['team']['abbreviation'],position=row['player'].get('position'),player_name=' '.join(str(row['player'].get(k) or '') for k in ('first_name','last_name')).strip(),stats=stats)
+    return dict(player_id=str(row['player']['id']),game_id=str(row['game']['id']),team=row['team']['abbreviation'],position=row['player'].get('position'),raw_field_states={k:('null' if v is None else 'present') for k,v in row.items() if k not in ('player','game','team')},player_name=' '.join(str(row['player'].get(k) or '') for k in ('first_name','last_name')).strip(),stats=stats)
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None

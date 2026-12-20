@@ -40,5 +40,10 @@ def run(year, game, external_game, player_map, *, client=None, source=None):
     rows=client.game_stats(external_game)
     accepted,unresolved=translate(rows,player_map,{external_game:game},ref)
     result=compare(ref,accepted)
+    from collections import Counter
+    from provider_diagnostic import number
+    result['raw_positions']=dict(Counter(str(r.get('position')) for r in rows))
+    result['raw_field_coverage']={k:dict(Counter(r.get('raw_field_states',{}).get(k,'absent') for r in rows)) for k in sorted({k for r in rows for k in r.get('raw_field_states',{})})}
+    result['missing_nonzero_reference']=[dict(player_id=r['player_id'],name=ref[(r['game_id'],r['player_id'])].get('player_display_name'),category=k,reference=str(number(ref[(r['game_id'],r['player_id'])][k]))) for r in accepted for k,v in r['stats'].items() if v is None and number(ref[(r['game_id'],r['player_id'])][k]) not in (None,0)]
     result.update(mapping_suggestions=suggestions(rows,ref,player_map),raw_provider_records=len(rows),unresolved=unresolved,official_database_changed=False,reference_game=game,provider_game=external_game,automatic_game_match=automatic)
     return result
