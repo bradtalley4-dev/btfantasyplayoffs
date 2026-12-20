@@ -128,7 +128,14 @@ class Handler(BaseHTTPRequestHandler):
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
     try:
      draft=POOL_APPROVAL.snapshot(d.get('draft_token'))
-     result=retrieve_preview(draft['players'],ids,merged(DB,{}))
+     games=d.get('reference_games',[])
+     if not isinstance(games,list) or len(games)>13 or any(not isinstance(g,str) or not g.startswith(str(draft['season'])+'_') for g in games): raise ValueError('Select games from the draft season')
+     reviewed=merged(DB,{})
+     result=retrieve_preview(draft['players'],ids,reviewed)
+     if games:
+      from season_identity import retrieve_game_supplement, merge_supplement
+      extra=retrieve_game_supplement(draft['players'],result,games,reviewed)
+      result=merge_supplement(draft['players'],result,extra)
      POOL_APPROVAL.snapshot(d.get('draft_token'))
      POOL_IDENTITY_REVIEW.clear()
      review_token=secrets.token_urlsafe(32)
