@@ -28,7 +28,7 @@ class Client:
         self.interval=60/rpm; self.last=None; self.sleep=sleep; self.clock=clock
         self.opener=opener or urllib.request.build_opener(NoRedirect()).open
     def page(self,params,endpoint="stats"):
-        if endpoint not in ('stats','games'): raise ValueError('Invalid endpoint')
+        if endpoint not in ('stats','games','players','teams'): raise ValueError('Invalid endpoint')
         url='https://api.balldontlie.io/nfl/v1/'+endpoint+'?'+urllib.parse.urlencode(params,doseq=True)
         for attempt in range(3):
             if self.last is not None: self.sleep(max(0,self.interval-(self.clock()-self.last)))
@@ -38,7 +38,8 @@ class Client:
                     raw=response.read(8_000_001)
                     if len(raw)>8_000_000: raise ValueError('Response too large')
                     result=json.loads(raw)
-                    if not isinstance(result.get('data'),list) or not isinstance(result.get('meta'),dict): raise ValueError('Unexpected response schema')
+                    if not isinstance(result.get('data'),list) or not isinstance(result.get('meta',{} if endpoint=='teams' else None),dict): raise ValueError('Unexpected response schema')
+                    result.setdefault("meta",{})
                     return result
             except urllib.error.HTTPError as e:
                 if e.code not in (429,500,502,503,504) or attempt==2: raise RuntimeError(f'Provider HTTP {e.code}') from None
@@ -70,6 +71,50 @@ class Client:
 
     def find_game(self, reference_game):
         return str(self.find_game_row(reference_game)['id'])
+
+    def team_ids(self, codes):
+        from identity import canonical
+        wanted={canonical(c) for c in codes}
+        if not wanted or len(wanted)>32: raise ValueError('Invalid team set')
+        found={}; ids=set(); cursors=set(); params={}
+        for _ in range(32):
+            page=self.page(params,'teams')
+            for row in page['data']:
+                code=canonical(row['abbreviation']); tid=str(row['id'])
+                if code not in wanted: continue
+                if not tid.isdigit() or code in found or tid in ids:
+                    raise ValueError('Ambiguous provider team identity')
+                found[code]=tid; ids.add(tid)
+            cursor=page['meta'].get('next_cursor')
+            if cursor is None: break
+            if not isinstance(cursor,(int,str)) or cursor in cursors: raise ValueError('Invalid team pagination cursor')
+            cursors.add(cursor); params['cursor']=cursor
+        else: raise ValueError('Team pagination limit exceeded')
+        if set(found)!=wanted: raise ValueError('Missing provider team identity')
+        return found
+
+    def players(self, team_ids):
+        """Retrieve a bounded roster candidate list; not a historical roster guarantee."""
+        ids=list(dict.fromkeys(str(i) for i in team_ids))
+        if not ids or len(ids)>32 or any(not i.isdigit() for i in ids):
+            raise ValueError('Invalid provider team IDs')
+        params={'team_ids[]':ids,'per_page':100}; seen=set(); players={}
+        for _ in range(100):
+            page=self.page(params,'players')
+            for raw in page['data']:
+                team=raw.get('team') or {}
+                pid=str(raw['id'])
+                if str(team.get('id')) not in ids or not pid.isdigit() or pid in players:
+                    raise ValueError('Unexpected team or duplicate player identity')
+                name=' '.join(str(raw.get(k) or '') for k in ('first_name','last_name')).strip()
+                if not name or not team.get('abbreviation'):
+                    raise ValueError('Incomplete player identity')
+                players[pid]=dict(player_id=pid,player_name=name,team=team['abbreviation'],position=raw.get('position'))
+            cursor=page['meta'].get('next_cursor')
+            if cursor is None: return list(players.values())
+            if not isinstance(cursor,(int,str)) or cursor in seen: raise ValueError('Invalid player pagination cursor')
+            seen.add(cursor); params['cursor']=cursor
+        raise ValueError('Player pagination limit exceeded')
 
     def game_stats(self,game_id):
         if not str(game_id).isdigit(): raise ValueError('Invalid provider game ID')

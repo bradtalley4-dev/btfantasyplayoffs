@@ -31,6 +31,7 @@ LIMITER=RateLimiter()
 DIAGNOSTIC_LOCK=threading.Lock()
 from pool_draft import DraftApproval
 POOL_APPROVAL=DraftApproval()
+POOL_IDENTITY_REVIEW={}
 def seed():
  s=Store(DB)
  for y,pool in POOLS.items():
@@ -118,6 +119,32 @@ class Handler(BaseHTTPRequestHandler):
      self.reply(200,POOL_APPROVAL.preview(download_draft(year,d.get('week'),d.get('bye',[]),stats_provider=provider,seeds_provider=seed_provider)))
     except OSError: self.reply(503,{'error':'Roster or schedule download unavailable; no data changed'})
     finally: DIAGNOSTIC_LOCK.release()
+   elif self.path=='/api/admin/pool-identity-preview' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from pool_identity import retrieve_preview
+    from registry_workflow import merged
+    ids=d.get('team_ids',[])
+    if not isinstance(ids,list) or len(ids)>32 or any(not isinstance(i,str) or not i.isdigit() for i in ids): raise ValueError('Enter valid provider team IDs')
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
+    try:
+     draft=POOL_APPROVAL.snapshot(d.get('draft_token'))
+     result=retrieve_preview(draft['players'],ids,merged(DB,{}))
+     POOL_APPROVAL.snapshot(d.get('draft_token'))
+     POOL_IDENTITY_REVIEW.clear()
+     review_token=secrets.token_urlsafe(32)
+     POOL_IDENTITY_REVIEW[review_token]=(d.get('draft_token'),result['suggestions'])
+     self.reply(200,dict(result,review_token=review_token))
+    finally: DIAGNOSTIC_LOCK.release()
+   elif self.path=='/api/admin/pool-identity-approve' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from registry_workflow import approve_bulk
+    with DIAGNOSTIC_LOCK:
+     review=POOL_IDENTITY_REVIEW.get(d.get('review_token'))
+     if not review or review[0]!=d.get('draft_token'): raise ValueError('Identity review expired or replaced')
+     POOL_APPROVAL.snapshot(review[0])
+     result=approve_bulk(DB,review[1],d.get('confirmed'))
+     POOL_IDENTITY_REVIEW.clear()
+     self.reply(200,result)
    elif self.path=='/api/admin/pool-exclude' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     self.reply(200,POOL_APPROVAL.exclude(d.get('draft_token'),d.get('ids')))

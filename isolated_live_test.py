@@ -25,6 +25,13 @@ def run(year, game, source, *, client=None, reviewed=None):
         external=client.find_game(game); rows=client.game_stats(external)
         eligible={(game,p['id']):ref[(game,p['id'])] for p in players}
         proposed=suggestions(rows,eligible,{})
+        suggested_ids={r['provider_id'] for r in proposed}
+        excluded=[]
+        for row in rows:
+            if str(row['player_id']) in suggested_ids: continue
+            candidates=suggestions([row],ref,{})
+            details=[dict(reference_id=c['reference_id'],position=ref[(game,c['reference_id'])]['position']) for c in candidates]
+            excluded.append(dict(provider_id=str(row['player_id']),name=row.get('player_name'),team=row['team'],position=row.get('position'),reference_candidates=details,reason='Outside eligible reference positions' if details and all(d['position'] not in POS for d in details) else 'Needs identity review'))
         allowed={(r['provider_id'],r['reference_id']) for r in proposed}
         reviewed=reviewed or {}
         if any((k,v) not in allowed for k,v in reviewed.items()): raise ValueError('Mapping not supported by unique historical name/team match')
@@ -47,4 +54,4 @@ def run(year, game, source, *, client=None, reviewed=None):
                 for k,v in reviewed.items(): store.approve_mapping('bdl',k,v,confirmed=True)
             first=refresh(path,y,game,client=Snapshot()); repeat=refresh(path,y,game,client=Snapshot())
             if repeat['changed'] or list(db.execute('SELECT * FROM stat'))!=before: raise ValueError('Isolation or repeat check failed')
-            return dict(first=first,repeat_changes=repeat['changed'],mapping_suggestions=proposed,official_database_changed=False,provider_accuracy_verified=False,matched_test_exercised=bool(first['matched']))
+            return dict(first=first,repeat_changes=repeat['changed'],mapping_suggestions=proposed,unmatched_identity_details=excluded,official_database_changed=False,provider_accuracy_verified=False,matched_test_exercised=bool(first['matched']))

@@ -147,6 +147,12 @@ class DraftApproval:
                     d['excluded_players'].append(dict(p, exclusion_reason='Default roster status '+p['status']))
             self.pending=(token,time.monotonic()+1800,d)
             return dict(copy.deepcopy(d),draft_token=token)
+    def snapshot(self, token):
+        import time,hmac,copy
+        with self.lock:
+            if not isinstance(token,str) or not self.pending or time.monotonic()>self.pending[1] or not hmac.compare_digest(token,self.pending[0]):
+                raise ValueError('Draft expired or replaced; generate a new preview')
+            return copy.deepcopy(self.pending[2])
     def exclude(self, token, ids):
         import time,hmac,copy,secrets
         with self.lock:

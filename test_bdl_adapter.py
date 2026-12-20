@@ -22,3 +22,7 @@ class AdapterTest(unittest.TestCase):
     c,calls,_=self.client([urllib.error.HTTPError('',401,'',{},None)]); self.assertRaisesRegex(RuntimeError,'401',c.game_stats,7); self.assertEqual(len(calls),1)
  def test_cursor_loop(self):
     c,_,_=self.client([{'data':[],'meta':{'next_cursor':2}}]*2); self.assertRaises(ValueError,c.game_stats,7)
+ def test_player_pages(self):
+    p={'id':1,'first_name':'James','last_name':'Cook','position':'RB','team':{'id':2,'abbreviation':'BUF'}}
+    c,calls,_=self.client([{'data':[p],'meta':{'next_cursor':2}},{'data':[{**p,'id':3}],'meta':{}}]); self.assertEqual(len(c.players([2])),2); self.assertIn('/players?',calls[0].full_url); self.assertIn('team_ids%5B%5D=2',calls[0].full_url)
+    c,_,_=self.client([{'data':[p],'meta':{}}]); self.assertRaises(ValueError,c.players,[3])
