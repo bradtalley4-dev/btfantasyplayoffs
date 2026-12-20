@@ -107,6 +107,15 @@ def download_draft(season, week, bye_teams=(), *, schedule_provider=None, roster
         if seeds_provider is not None:
             seeds=Path(tmp)/"seeds.csv"; seeds_provider.fetch(seeds)
         result=draft(season,week,s,r,bye_teams,seeds_path=seeds)
+        from season_identity import discover_games
+        # A matchup-only schedule can build a roster, but cannot verify completed games.
+        with s.open(encoding='utf-8-sig', newline='') as f:
+            fields=set(csv.DictReader(f).fieldnames or [])
+        if {'game_id','away_score','home_score'} <= fields:
+            result['historical_games']=discover_games(season,s)
+        else:
+            result['historical_games']=[]
+            result['historical_games_warning']='Schedule lacks completed-game fields; automatic historical discovery unavailable.'
         if not result['players']: raise ValueError('No eligible players in selected roster snapshot')
         if stats_provider is not None:
             from pool_stats import enrich
@@ -153,6 +162,23 @@ class DraftApproval:
             if not isinstance(token,str) or not self.pending or time.monotonic()>self.pending[1] or not hmac.compare_digest(token,self.pending[0]):
                 raise ValueError('Draft expired or replaced; generate a new preview')
             return copy.deepcopy(self.pending[2])
+    def with_current(self, token, action):
+        """Hold draft validity through an atomic identity approval."""
+        import time,hmac
+        with self.lock:
+            if not isinstance(token,str) or not self.pending or time.monotonic()>self.pending[1] or not hmac.compare_digest(token,self.pending[0]):
+                raise ValueError('Draft expired or replaced; generate a new preview')
+            return action()
+
+    def renew(self, token):
+        """Extend only the still-valid, unchanged draft; never revive a stale token."""
+        import time,hmac
+        with self.lock:
+            now=time.monotonic()
+            if not isinstance(token,str) or not self.pending or now>self.pending[1] or not hmac.compare_digest(token,self.pending[0]):
+                raise ValueError('Draft expired or replaced; generate a new preview')
+            self.pending=(self.pending[0],now+1800,self.pending[2])
+
     def exclude(self, token, ids):
         import time,hmac,copy,secrets
         with self.lock:

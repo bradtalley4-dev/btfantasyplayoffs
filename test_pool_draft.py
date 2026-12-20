@@ -14,5 +14,8 @@ class TestDraft(unittest.TestCase):
    with self.assertRaises(ValueError): draft(2025,18,s,r)
    x=draft(2025,18,s,r,['KC','DET']);self.assertEqual(len(x['teams']),14);self.assertEqual(len(x['players']),27);self.assertFalse(x['approved']);self.assertTrue(x['warnings']);self.assertNotIn('old',[p['id'] for p in x['players']])
 
-   self.assertEqual(x,download_draft(2025,18,["KC","DET"],schedule_provider=FileProvider(s),roster_provider=FileProvider(r)))
+   downloaded=download_draft(2025,18,["KC","DET"],schedule_provider=FileProvider(s),roster_provider=FileProvider(r))
+   self.assertEqual(downloaded.pop("historical_games"),[])
+   self.assertIn("unavailable",downloaded.pop("historical_games_warning"))
+   self.assertEqual(x,downloaded)
    with self.assertRaises(ValueError): download_draft(2025,18,["KC","BUF"],schedule_provider=FileProvider(s),roster_provider=FileProvider(r))

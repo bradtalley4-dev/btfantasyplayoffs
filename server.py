@@ -32,6 +32,8 @@ DIAGNOSTIC_LOCK=threading.Lock()
 from pool_draft import DraftApproval
 POOL_APPROVAL=DraftApproval()
 POOL_IDENTITY_REVIEW={}
+from diagnostic_jobs import DiagnosticJobs
+IDENTITY_JOBS=DiagnosticJobs()
 def seed():
  s=Store(DB)
  for y,pool in POOLS.items():
@@ -118,6 +120,47 @@ class Handler(BaseHTTPRequestHandler):
      seed_provider=HTTPSProvider(seed_url) if seed_url and not d.get('bye') else None
      self.reply(200,POOL_APPROVAL.preview(download_draft(year,d.get('week'),d.get('bye',[]),stats_provider=provider,seeds_provider=seed_provider)))
     except OSError: self.reply(503,{'error':'Roster or schedule download unavailable; no data changed'})
+    finally: DIAGNOSTIC_LOCK.release()
+   elif self.path in ('/api/admin/identity-job-start','/api/admin/identity-job-status','/api/admin/identity-job-cancel') and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    if self.path.endswith('-status'):
+     self.reply(200,{'job':IDENTITY_JOBS.status(d.get('job_id'))})
+    elif self.path.endswith('-cancel'):
+     self.reply(200,{'state':IDENTITY_JOBS.cancel(d.get('job_id'))})
+    else:
+     from pool_identity import retrieve_preview
+     from registry_workflow import merged
+     from season_identity import retrieve_game_supplement, merge_supplement
+     ids=d.get('team_ids',[]); games=d.get('reference_games',[]); draft_token=d.get('draft_token')
+     if not isinstance(ids,list) or len(ids)>32 or any(not isinstance(i,str) or not i.isdigit() for i in ids): raise ValueError('Enter valid provider team IDs')
+     draft=POOL_APPROVAL.snapshot(draft_token)
+     if d.get('auto_games') is True and games==[]: games=draft.get('historical_games',[])
+     if not isinstance(games,list) or len(games)>13 or any(not isinstance(g,str) or not g.startswith(str(draft['season'])+'_') for g in games): raise ValueError('Select games from the draft season')
+     if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
+     def work(progress):
+      try:
+       def tracked_progress(**fields):
+        progress(**fields)
+        POOL_APPROVAL.renew(draft_token)
+       tracked_progress(phase='directory',completed=0,total=len(games))
+       reviewed=merged(DB,{})
+       result=retrieve_preview(draft['players'],ids,reviewed)
+       if games:
+        from historical_identity_cache import CACHE
+        extra=retrieve_game_supplement(draft['players'],result,games,reviewed,progress=tracked_progress,cache=CACHE)
+        result=merge_supplement(draft['players'],result,extra)
+       tracked_progress(phase='complete',completed=len(games),total=len(games))
+       return dict(result,draft_token=draft_token)
+      finally: DIAGNOSTIC_LOCK.release()
+     try: job_id=IDENTITY_JOBS.start(work)
+     except Exception:
+      DIAGNOSTIC_LOCK.release(); raise
+     self.reply(202,{'job_id':job_id})
+   elif self.path=='/api/admin/identity-job-approve' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from recovered_identity import approve_recovered
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
+    try: self.reply(200,approve_recovered(IDENTITY_JOBS,POOL_APPROVAL,DB,d.get('job_id'),d.get('confirmed')))
     finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/pool-identity-preview' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
