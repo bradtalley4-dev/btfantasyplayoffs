@@ -2,6 +2,7 @@ import participant_admin as pa
 import base64,os,json,re,time,sqlite3,hmac,threading,secrets
 from collections import OrderedDict
 from pathlib import Path
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from backend import digest
 from updates import status
@@ -55,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
  def handle_api(self,post):
   if not post and self.path=='/healthz':
    try:
-    with sqlite3.connect(DB) as db: db.execute('SELECT 1 FROM season LIMIT 1').fetchone()
+    with closing(sqlite3.connect(DB)) as db: db.execute('SELECT 1 FROM season LIMIT 1').fetchone()
     self.reply(200,{'status':'ok'})
    except sqlite3.Error: self.reply(503,{'status':'unavailable'})
    return
@@ -423,12 +424,16 @@ if __name__=='__main__':
   from active_updates import loop
   y=os.environ['BT_AUTO_STATS_SEASON']; interval=int(os.environ.get('BT_AUTO_STATS_INTERVAL','900'))
   if not re.fullmatch(r'20[0-9]{2}',y) or int(y)>time.gmtime().tm_year or interval<300: raise SystemExit('Invalid automatic statistics configuration')
-  s=Store(DB); s.state(y); s.db.close()
+  s=Store(DB)
+  try: s.state(y)
+  finally: s.db.close()
   threading.Thread(target=loop,args=(DB,y,interval,threading.Event()),kwargs={"include_schedule":True},daemon=True).start()
  if os.environ.get('BT_AUTO_LIVE_SEASON'):
   from live_scheduler import loop as live_loop
   y=os.environ['BT_AUTO_LIVE_SEASON']; interval=int(os.environ.get('BT_AUTO_LIVE_INTERVAL','900'))
   if not re.fullmatch(r'20[0-9]{2}',y) or int(y)>time.gmtime().tm_year or interval<300: raise SystemExit('Invalid live refresh configuration')
-  s=Store(DB); s.state(y); s.db.close()
+  s=Store(DB)
+  try: s.state(y)
+  finally: s.db.close()
   threading.Thread(target=live_loop,args=(DB,y,interval,threading.Event()),daemon=True).start()
  ThreadingHTTPServer((os.environ.get('BT_HOST','127.0.0.1'),int(os.environ.get('PORT','8000'))),Handler).serve_forever()

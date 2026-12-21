@@ -1,5 +1,6 @@
 import tempfile, unittest, sqlite3
 from pathlib import Path
+from contextlib import closing
 from staging import populate
 from lifecycle import LifecycleStore
 from browser_test import create_completed, create_invitation
@@ -17,7 +18,7 @@ class BackupRecovery(unittest.TestCase):
     snapshot=run(db,root/'backups')
     with self.assertRaises(FileExistsError): copy_database(db,snapshot)
     restored=root/'restored.db'; copy_database(snapshot,restored)
-    with sqlite3.connect(snapshot) as a, sqlite3.connect(restored) as b:
+    with closing(sqlite3.connect(snapshot)) as a, closing(sqlite3.connect(restored)) as b:
      self.assertEqual(list(a.iterdump()),list(b.iterdump()))
     r=LifecycleStore(restored)
     try:
