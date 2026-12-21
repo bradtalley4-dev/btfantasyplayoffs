@@ -144,7 +144,8 @@ class Handler(BaseHTTPRequestHandler):
         POOL_APPROVAL.renew(draft_token)
        tracked_progress(phase='directory',completed=0,total=len(games))
        reviewed=merged(DB,{})
-       result=retrieve_preview(draft['players'],ids,reviewed)
+       from historical_identity_cache import DIRECTORY_CACHE
+       result=retrieve_preview(draft['players'],ids,reviewed,cache=DIRECTORY_CACHE,progress=tracked_progress)
        if games:
         from historical_identity_cache import CACHE
         extra=retrieve_game_supplement(draft['players'],result,games,reviewed,progress=tracked_progress,cache=CACHE)
@@ -156,6 +157,18 @@ class Handler(BaseHTTPRequestHandler):
      except Exception:
       DIAGNOSTIC_LOCK.release(); raise
      self.reply(202,{'job_id':job_id})
+   elif self.path=='/api/admin/identity-manual-approve' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from recovered_identity import approve_manual
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
+    try: self.reply(200,approve_manual(IDENTITY_JOBS,POOL_APPROVAL,DB,d.get('job_id'),d.get('confirmed'),d.get('provider_id'),d.get('reference_id')))
+    finally: DIAGNOSTIC_LOCK.release()
+   elif self.path=='/api/admin/identity-position-approve' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from recovered_identity import approve_position
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
+    try: self.reply(200,approve_position(IDENTITY_JOBS,POOL_APPROVAL,DB,d.get('job_id'),d.get('confirmed'),d.get('provider_id'),d.get('reference_id')))
+    finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/identity-job-approve' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from recovered_identity import approve_recovered

@@ -13,7 +13,7 @@ def name_key(name):
 
 def suffix_key(name):
     import re
-    return name_key(re.sub(r"(?:\s+|,\s*)(?:jr|sr|ii|iii|iv|v)\.?$", "", str(name or ""), flags=re.I))
+    return name_key(re.sub(r"(?:\s*,\s*|\s+)(?:jr|sr|ii|iii|iv|v)\.?\s*$", "", str(name or ""), flags=re.I))
 
 def suggestions(rows, ref, reviewed):
     """Unique name/team matches, including suffix variants, for review only."""

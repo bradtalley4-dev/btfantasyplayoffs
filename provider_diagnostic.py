@@ -8,7 +8,7 @@ from identity import canonical
 
 def normalize_position(value):
     key=" ".join(str(value or "").upper().split())
-    return POSITIONS.get(key) or {"QUARTERBACK":"QB","RUNNING BACK":"RB","WIDE RECEIVER":"WR","TIGHT END":"TE","DEFENSIVE END":"DL","DEFENSIVE TACKLE":"DL","LINEBACKER":"LB","CORNERBACK":"DB","SAFETY":"DB","PUNTER":"P","PLACE KICKER":"K"}.get(key)
+    return POSITIONS.get(key) or {"QUARTERBACK":"QB","RUNNING BACK":"RB","FULLBACK":"RB","FULL BACK":"RB","HALFBACK":"RB","HALF BACK":"RB","WIDE RECEIVER":"WR","TIGHT END":"TE","DEFENSIVE END":"DL","DEFENSIVE TACKLE":"DL","LINEBACKER":"LB","CORNERBACK":"DB","SAFETY":"DB","PUNTER":"P","PLACE KICKER":"K"}.get(key)
 
 def number(v):
     if v is None or v=='': return None

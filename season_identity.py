@@ -11,7 +11,9 @@ def supplement(pool, directory_report, game_rows, reviewed=None):
     pool=list(pool); reviewed=dict(reviewed or {})
     reserved={**reviewed, **{x['provider_id']:x['reference_id'] for x in directory_report['suggestions']}}
     observations=defaultdict(set)
+    names=defaultdict(set)
     for row in game_rows:
+        names[str(row['player_id'])].add(row['player_name'])
         observations[str(row['player_id'])].add((suffix_key(row['player_name']),canonical(row['team']),normalize_position(row.get('position'))))
     candidates=[]; conflicts=[]
     for pid, identities in observations.items():
@@ -24,8 +26,9 @@ def supplement(pool, directory_report, game_rows, reviewed=None):
     result=preview(pool,candidates,reserved)
     # Existing directory suggestions are never replaced by game evidence.
     return dict(suggestions=[{**x,'source':'season_game'} for x in result['suggestions']],
-                conflicting_observations=sorted(conflicts), approved=False,
-                observed_players=len(observations))
+                position_review=result['position_review'], conflicting_observations=sorted(conflicts), approved=False,
+                observed_players=len(observations),
+                manual_observations=[dict(provider_id=p,name=sorted(names[p])[0],team=t,provider_position=pos) for p, identities in observations.items() if p not in reserved and len(identities)==1 for n,t,pos in identities if n and pos])
 
 def retrieve_game_supplement(pool, directory_report, reference_games, reviewed=None, client=None, progress=None, cache=None):
     """Read-only bounded retrieval for explicitly selected postseason games."""

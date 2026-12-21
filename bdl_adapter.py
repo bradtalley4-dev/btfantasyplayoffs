@@ -93,13 +93,13 @@ class Client:
         if set(found)!=wanted: raise ValueError('Missing provider team identity')
         return found
 
-    def players(self, team_ids):
+    def players(self, team_ids, progress=None):
         """Retrieve a bounded roster candidate list; not a historical roster guarantee."""
         ids=list(dict.fromkeys(str(i) for i in team_ids))
         if not ids or len(ids)>32 or any(not i.isdigit() for i in ids):
             raise ValueError('Invalid provider team IDs')
         params={'team_ids[]':ids,'per_page':100}; seen=set(); players={}
-        for _ in range(100):
+        for page_index in range(100):
             page=self.page(params,'players')
             for raw in page['data']:
                 team=raw.get('team') or {}
@@ -111,6 +111,7 @@ class Client:
                     raise ValueError('Incomplete player identity')
                 players[pid]=dict(player_id=pid,player_name=name,team=team['abbreviation'],position=raw.get('position'))
             cursor=page['meta'].get('next_cursor')
+            if progress is not None: progress(directory_pages=page_index+1,directory_records=len(players))
             if cursor is None: return list(players.values())
             if not isinstance(cursor,(int,str)) or cursor in seen: raise ValueError('Invalid player pagination cursor')
             seen.add(cursor); params['cursor']=cursor

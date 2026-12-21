@@ -27,3 +27,6 @@ class HistoricalIdentityCache:
             while len(self.entries)>self.limit: self.entries.popitem(last=False)
 
 CACHE = HistoricalIdentityCache()
+
+# Separate cache: current directory records, never used for live scoring.
+DIRECTORY_CACHE = HistoricalIdentityCache(ttl=3600, limit=4)
