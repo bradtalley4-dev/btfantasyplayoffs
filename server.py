@@ -124,7 +124,9 @@ class Handler(BaseHTTPRequestHandler):
    elif self.path in ('/api/admin/identity-job-start','/api/admin/identity-job-status','/api/admin/identity-job-cancel') and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     if self.path.endswith('-status'):
-     self.reply(200,{'job':IDENTITY_JOBS.status(d.get('job_id'))})
+     from registry_workflow import merged
+     job=IDENTITY_JOBS.status(d.get('job_id'))
+     self.reply(200,{'job':job,'approved_identities':merged(DB,{}) if job and job.get('result') else {}})
     elif self.path.endswith('-cancel'):
      self.reply(200,{'state':IDENTITY_JOBS.cancel(d.get('job_id'))})
     else:
@@ -151,6 +153,7 @@ class Handler(BaseHTTPRequestHandler):
         extra=retrieve_game_supplement(draft['players'],result,games,reviewed,progress=tracked_progress,cache=CACHE)
         result=merge_supplement(draft['players'],result,extra)
        tracked_progress(phase='complete',completed=len(games),total=len(games))
+       POOL_APPROVAL.renew(draft_token,review=True)
        return dict(result,draft_token=draft_token)
       finally: DIAGNOSTIC_LOCK.release()
      try: job_id=IDENTITY_JOBS.start(work)

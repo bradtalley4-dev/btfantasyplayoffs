@@ -143,7 +143,7 @@ class DraftApproval:
     """One reviewed snapshot per process, expiring after 30 minutes."""
     def __init__(self):
         import threading
-        self.lock=threading.Lock(); self.pending=None
+        self.lock=threading.Lock(); self.pending=None; self.review_token=None
     def preview(self, result):
         import secrets,time,copy
         with self.lock:
@@ -154,6 +154,7 @@ class DraftApproval:
                 if p.get('status') in ('RET','DEV'):
                     d['players'].remove(p)
                     d['excluded_players'].append(dict(p, exclusion_reason='Default roster status '+p['status']))
+            self.review_token=None
             self.pending=(token,time.monotonic()+1800,d)
             return dict(copy.deepcopy(d),draft_token=token)
     def snapshot(self, token):
@@ -163,21 +164,26 @@ class DraftApproval:
                 raise ValueError('Draft expired or replaced; generate a new preview')
             return copy.deepcopy(self.pending[2])
     def with_current(self, token, action):
-        """Hold draft validity through an atomic identity approval."""
+        """Recover only unchanged completed reviews within a bounded grace period."""
         import time,hmac
         with self.lock:
-            if not isinstance(token,str) or not self.pending or time.monotonic()>self.pending[1] or not hmac.compare_digest(token,self.pending[0]):
+            grace=86400 if token==self.review_token else 0
+            if not isinstance(token,str) or not self.pending or time.monotonic()>self.pending[1]+grace or not hmac.compare_digest(token,self.pending[0]):
                 raise ValueError('Draft expired or replaced; generate a new preview')
-            return action()
+            result=action()
+            self.review_token=token
+            self.pending=(self.pending[0],time.monotonic()+86400,self.pending[2])
+            return result
 
-    def renew(self, token):
+    def renew(self, token, *, review=False):
         """Extend only the still-valid, unchanged draft; never revive a stale token."""
         import time,hmac
         with self.lock:
             now=time.monotonic()
             if not isinstance(token,str) or not self.pending or now>self.pending[1] or not hmac.compare_digest(token,self.pending[0]):
                 raise ValueError('Draft expired or replaced; generate a new preview')
-            self.pending=(self.pending[0],now+1800,self.pending[2])
+            self.pending=(self.pending[0],max(self.pending[1],now+(86400 if review else 1800)),self.pending[2])
+            if review: self.review_token=token
 
     def exclude(self, token, ids):
         import time,hmac,copy,secrets
