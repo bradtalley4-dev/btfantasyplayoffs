@@ -85,6 +85,12 @@ class Handler(BaseHTTPRequestHandler):
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from backup_admin import backup_status
     self.reply(200,backup_status(DB))
+   elif self.path=='/api/admin/identity-restore' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from identity_restore import preview,restore,validate_mapping
+    mapping=validate_mapping(d.get('mapping'))
+    if d.get('confirmed') is True: self.reply(200,restore(DB,mapping,True))
+    else: self.reply(200,preview(DB,mapping))
    elif self.path=='/api/admin/backup-download' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     if d.get('confirmed') is not True: raise ValueError('Backup confirmation required')
@@ -160,6 +166,26 @@ class Handler(BaseHTTPRequestHandler):
      except Exception:
       DIAGNOSTIC_LOCK.release(); raise
      self.reply(202,{'job_id':job_id})
+   elif self.path=='/api/admin/historical-identity-coverage' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from historical_coverage import audit
+    from registry_workflow import merged
+    from updates import HTTPSProvider
+    from tempfile import TemporaryDirectory
+    job=IDENTITY_JOBS.status(d.get('job_id'))
+    if not job or job['state']!='complete' or not job.get('result'): raise ValueError('Completed identity diagnostic required')
+    draft=POOL_APPROVAL.snapshot(job['result']['draft_token'])
+    year=int(draft['season'])
+    if not 1999<=year<=time.gmtime().tm_year: raise ValueError('Invalid historical season')
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
+    try:
+     with TemporaryDirectory() as tmp:
+      path=Path(tmp)/'stats.csv'
+      HTTPSProvider(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv').fetch(path)
+      POOL_APPROVAL.snapshot(job['result']['draft_token'])
+      self.reply(200,dict(audit(path,year,draft['players'],merged(DB,{})),season=year))
+    except OSError: self.reply(503,{'error':'Reference download unavailable; no scores changed'})
+    finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/identity-manual-approve' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from recovered_identity import approve_manual
