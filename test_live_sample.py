@@ -10,3 +10,13 @@ class TestSample(unittest.TestCase):
  def test_invalid(self):
   for g in (None,123,'abc','１２３','1'*16):
    with self.assertRaises(ValueError): run(g)
+ def test_discovery(self):
+  from live_sample import discover
+  class Fake:
+   def page(self,p,endpoint):
+    assert endpoint=='games'
+    row=dict(id=123,season=2025,week=15,postseason=False,visitor_team={'abbreviation':'BUF'},home_team={'abbreviation':'NE'},status='Final')
+    return {'data':[row,dict(row,id=124,week=14)],'meta':{}}
+  self.assertEqual(discover(2025,15,Fake())['games'][0]['id'],'123')
+  self.assertEqual(len(discover(2025,15,Fake())['games']),1)
+  with self.assertRaises(ValueError): discover(2025,19,Fake())

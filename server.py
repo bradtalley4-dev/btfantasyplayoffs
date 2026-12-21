@@ -285,12 +285,12 @@ class Handler(BaseHTTPRequestHandler):
     from reconciliation_store import ReviewStore
     with closing(ReviewStore(DB)) as review:
      self.reply(200,review.decide(str(d.get('year')),d.get('game'),d.get('player'),d.get('revision'),d.get('category'),d.get('source'),d.get('reason')))
-   elif self.path=='/api/admin/live-sample' and post:
+   elif self.path in ('/api/admin/live-sample','/api/admin/live-sample-games') and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
     try:
-     from live_sample import run
-     self.reply(200,run(d.get('game_id')))
+     from live_sample import run,discover
+     self.reply(200,discover(d.get('year'),d.get('week')) if self.path.endswith('-games') else run(d.get('game_id')))
     except (RuntimeError,OSError): self.reply(503,{'error':'Provider retrieval failed; no standings changed'})
     finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/isolated-live-test' and post:
