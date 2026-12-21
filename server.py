@@ -89,7 +89,11 @@ class Handler(BaseHTTPRequestHandler):
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from identity_restore import preview,restore,validate_mapping
     mapping=validate_mapping(d.get('mapping'))
-    if d.get('confirmed') is True: self.reply(200,restore(DB,mapping,True))
+    if d.get('confirmed') is True:
+     result=restore(DB,mapping,True)
+     verified=preview(DB,mapping)
+     if verified['existing']!=len(mapping): raise ValueError('Restoration could not be verified; retain backup')
+     self.reply(200,dict(result,verified_existing=verified['existing']))
     else: self.reply(200,preview(DB,mapping))
    elif self.path=='/api/admin/backup-download' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
@@ -174,6 +178,8 @@ class Handler(BaseHTTPRequestHandler):
     from tempfile import TemporaryDirectory
     draft_token=d.get('draft_token')
     draft=POOL_APPROVAL.snapshot(draft_token)
+    initial_mapping=merged(DB,{})
+    if not initial_mapping: raise ValueError('No approved identities in database; restore saved mappings first')
     year=int(draft['season'])
     if not 1999<=year<=time.gmtime().tm_year: raise ValueError('Invalid historical season')
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
@@ -182,7 +188,10 @@ class Handler(BaseHTTPRequestHandler):
       path=Path(tmp)/'stats.csv'
       HTTPSProvider(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv').fetch(path)
       POOL_APPROVAL.snapshot(draft_token)
-      self.reply(200,dict(audit(path,year,draft['players'],merged(DB,{})),season=year))
+      mapping=merged(DB,{})
+      if mapping!=initial_mapping: raise ValueError('Identity registry changed during audit; retry')
+      result=audit(path,year,draft['players'],mapping)
+      self.reply(200,dict(result,season=year,registry_count=len(mapping)))
     except OSError: self.reply(503,{'error':'Reference download unavailable; no scores changed'})
     finally: DIAGNOSTIC_LOCK.release()
    elif self.path=='/api/admin/identity-manual-approve' and post:

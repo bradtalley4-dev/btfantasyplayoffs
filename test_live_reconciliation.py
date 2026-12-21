@@ -17,5 +17,19 @@ class LiveRefreshTests(unittest.TestCase):
      def game_stats(self,g): return [dict(player_id='1',game_id='10',team='BUF',stats={'passing_tds':2}),dict(player_id='2',game_id='10',team='DEN',stats={})]
     a=refresh(path,y,g,client=Fake()); self.assertEqual((a['matched'],a['changed'],len(a['unresolved'])),(1,1,1))
     self.assertEqual(refresh(path,y,g,client=Fake())['changed'],0)
+    from hybrid_preview import preview
+    import json
+    r=ReviewStore(path)
+    with r.db:
+     r.db.execute('UPDATE review_snapshot SET payload=? WHERE season=? AND game=? AND player=?',(json.dumps(preview({'passing_tds':2},{'passing_tds':1,'def_tds':0})),y,g,p))
+    r.close()
+    self.assertEqual(refresh(path,y,g,client=Fake())['changed'],0)
+    class Corrected(Fake):
+     def game_stats(self,g): return [dict(player_id='1',game_id='10',team='BUF',stats={'passing_tds':3})]
+    self.assertEqual(refresh(path,y,g,client=Corrected())['changed'],1)
+    r=ReviewStore(path); row=r.get(y,g,p); r.close()
+    self.assertEqual(row['disputes']['passing_tds'],{'live':'3','supplement':'1'})
+    self.assertEqual(row['values']['def_tds'],'0')
+    self.assertEqual(refresh(path,y,g,client=Corrected())['changed'],0)
     self.assertEqual(s.standings(y),before)
    finally: s.db.close()

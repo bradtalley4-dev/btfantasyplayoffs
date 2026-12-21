@@ -34,10 +34,16 @@ def refresh(path, season, game, *, client=None):
             changed=0
             for r in accepted:
                 p=r['player_id']; old=review.get(season,game,p)
-                # Preserve prior supplemental evidence and disputes until a fresh reconciliation.
-                if old and (old['disputes'] or 'supplement' in old['sources'].values()):
-                    continue
-                result=preview(r['stats'],previous=old['values'] if old else None)
+                # Retain independently observed evidence, but accept fresh live corrections.
+                supplemental={}
+                live={}
+                if old:
+                    supplemental={k:v for k,v in old['values'].items() if old['sources'][k]=='supplement'}
+                    supplemental.update({k:v['supplement'] for k,v in old['disputes'].items()})
+                    live={k:v for k,v in old['values'].items() if old['sources'][k]=='live'}
+                    live.update({k:v['live'] for k,v in old['disputes'].items()})
+                live.update({k:v for k,v in r['stats'].items() if v is not None})
+                result=preview(live,supplemental,previous=old['values'] if old else None)
                 if old and all(old[k]==v for k,v in result.items()): continue
                 review.db.execute('INSERT INTO review_snapshot VALUES (?,?,?,?,?) ON CONFLICT(season,game,player) DO UPDATE SET revision=excluded.revision,payload=excluded.payload',(season,game,p,old['revision']+1 if old else 1,json.dumps(result,sort_keys=True)))
                 changed+=1
