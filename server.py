@@ -172,9 +172,8 @@ class Handler(BaseHTTPRequestHandler):
     from registry_workflow import merged
     from updates import HTTPSProvider
     from tempfile import TemporaryDirectory
-    job=IDENTITY_JOBS.status(d.get('job_id'))
-    if not job or job['state']!='complete' or not job.get('result'): raise ValueError('Completed identity diagnostic required')
-    draft=POOL_APPROVAL.snapshot(job['result']['draft_token'])
+    draft_token=d.get('draft_token')
+    draft=POOL_APPROVAL.snapshot(draft_token)
     year=int(draft['season'])
     if not 1999<=year<=time.gmtime().tm_year: raise ValueError('Invalid historical season')
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): self.reply(429,{'error':'Diagnostic already running'}); return
@@ -182,7 +181,7 @@ class Handler(BaseHTTPRequestHandler):
      with TemporaryDirectory() as tmp:
       path=Path(tmp)/'stats.csv'
       HTTPSProvider(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv').fetch(path)
-      POOL_APPROVAL.snapshot(job['result']['draft_token'])
+      POOL_APPROVAL.snapshot(draft_token)
       self.reply(200,dict(audit(path,year,draft['players'],merged(DB,{})),season=year))
     except OSError: self.reply(503,{'error':'Reference download unavailable; no scores changed'})
     finally: DIAGNOSTIC_LOCK.release()
