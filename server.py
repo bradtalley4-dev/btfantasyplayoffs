@@ -35,6 +35,7 @@ POOL_APPROVAL=DraftApproval()
 POOL_IDENTITY_REVIEW={}
 from diagnostic_jobs import DiagnosticJobs
 IDENTITY_JOBS=DiagnosticJobs()
+AUDIT_JOBS=DiagnosticJobs()
 def seed():
  s=Store(DB)
  for y,pool in POOLS.items():
@@ -70,7 +71,8 @@ class Handler(BaseHTTPRequestHandler):
    b=HTML.encode(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b); return
   if (post or self.path.startswith('/api/admin/') or self.path in ('/api/me','/api/draft')) and not LIMITER.allow(self.client_address[0]):
    self.reply(429,{'error':'Too many requests; retry later'}); return
-  s=Store(DB)
+  audit_request=post and self.path=='/api/admin/postseason-audit'
+  s=None if audit_request else Store(DB)
   try:
    auth=self.headers.get('X-BT-Authorization',self.headers.get('Authorization','')); token=auth[7:] if auth.startswith('Bearer ') else ''
    if len(token)>512 or not token.isascii(): raise PermissionError('Invalid credential')
@@ -82,7 +84,15 @@ class Handler(BaseHTTPRequestHandler):
     d=json.loads(self.rfile.read(n));
     if not isinstance(d,dict): raise ValueError('Invalid body')
    else: d={}
-   if self.path=='/api/admin/backup-status' and not post:
+   if audit_request:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from postseason_audit import start
+    if d.get('action')=='start':
+     self.reply(202,{'id':start(d.get('season'),DB,AUDIT_JOBS,DIAGNOSTIC_LOCK)})
+    elif d.get('action')=='status': self.reply(200,{'job':AUDIT_JOBS.status()})
+    elif d.get('action')=='cancel': self.reply(200,{'state':AUDIT_JOBS.cancel(d.get('id'))})
+    else: raise ValueError('Invalid audit action')
+   elif self.path=='/api/admin/backup-status' and not post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from backup_admin import backup_status
     self.reply(200,backup_status(DB))
@@ -423,7 +433,8 @@ class Handler(BaseHTTPRequestHandler):
   except sqlite3.IntegrityError: self.reply(409,{'error':'Duplicate entry or invitation'})
   except (ValueError,TypeError,AttributeError,KeyError) as e: self.reply(400,{'error':str(e)})
   except sqlite3.Error: self.reply(503,{'error':'Database temporarily unavailable'})
-  finally: s.db.close()
+  finally:
+   if s is not None: s.db.close()
 if __name__=='__main__':
  if os.environ.get('BT_MODE')=='production':
   from production_storage import configure

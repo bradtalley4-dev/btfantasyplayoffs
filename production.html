@@ -408,13 +408,83 @@ loadAdmin=async function(){
  await loadReview();
 };
 
+function showPostseasonAudit(box,r){
+ const c=r.comparison, fetched=r.games.filter(g=>g.result==='Fetched').length;
+ const sections=(title,headers,rows,open=false)=>`<details ${open?'open':''}><summary>${esc(title)} (${rows.length})</summary>${rows.length?table(headers,rows.map(row=>row.map(esc))):'<p>No records.</p>'}</details>`;
+ const signals=r.events.map(e=>[e.game,e.team+' · '+e.player,statLabel(e.category),
+   Object.entries(e.signals).map(([k,v])=>statLabel(k)+' '+v).join(', '),e.overlap?'Possible overlap':'—']);
+ box.innerHTML=`<h3>${esc(r.season)} postseason · ${fetched}/13 games with records · ${r.records} player records</h3>
+ <p>Touchdown reports are grouped by player, game and category. Verify each play independently. Missing fields may be inapplicable.</p>
+ ${sections('Games',['ID','Away @ home','Status','Records','Result'],r.games.map(g=>[g.id,g.teams.join(' @ '),g.status,g.records,g.result]),fetched!==13)}
+ ${sections('Recoveries and touchdown candidates',['Game','Player','Category','Reports','Review'],signals,true)}
+ ${sections('Field coverage',['Field','Missing','Zero','Nonzero'],Object.entries(r.coverage).map(([k,v])=>[statLabel(k),v.missing,v.zero,v.nonzero]))}
+ <h3>Independent comparison · nflverse</h3>`;
+ if(!c)box.insertAdjacentHTML('beforeend','<p>Comparison unavailable. Check the reference file and identity registry.</p>');
+ else box.insertAdjacentHTML('beforeend',`<p>${c.matched} matched using approved identities and teams · ${c.unresolved.length} unmatched provider records · ${c.unmatched_reference.length} unmatched reference records across ${c.games} reference games.</p>
+ <p>${c.matched?'Only matched records are compared.':'No records could be compared.'} Review touchdowns separately. Coverage does not establish accuracy.</p>
+ ${sections('Reference recoveries and touchdowns',['Game','Player','Category','Total','Matched'],c.events.map(e=>[e.game,e.player,statLabel(e.category),e.value,e.matched?'Yes':'No']))}
+ ${sections('Matched field comparison',['Statistic','Equal','Different','Unavailable'],Object.entries(c.categories).map(([k,v])=>[statLabel(k),v.equal||0,v.different||0,v.unavailable||0]))}
+ ${sections('Differences and missing nonzero values',['Game','Player','Statistic','Provider','Reference'],c.differences.map(d=>[d.game,d.player,statLabel(d.category),d.provider||'—',d.reference||'—']))}`);
+ const save=document.createElement('button');
+ save.textContent='Download audit JSON';
+ save.onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(r,null,2)],{type:'application/json'}));
+  a.download='postseason-'+r.season+'.json';
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+ };
+ box.append(save);
+}
+const beforePostseasonAudit=loadAdmin;
+loadAdmin=async function(){
+ await beforePostseasonAudit();
+ if(page!=='Commissioner'||!adminKey||!$('statFields')||$('auditPanel'))return;
+ const panel=document.createElement('section'),year=new Date().getUTCFullYear();
+ panel.className='panel';
+ panel.id='auditPanel';
+ panel.innerHTML=`<h2>Postseason audit</h2>
+ <p>Read-only BALLDONTLIE and nflverse check. Allow several minutes. The latest report stays in memory until another run or server restart. Standings and the review queue stay unchanged.</p>
+ <label>Season <select>${Array.from({length:year-2020},(_,i)=>`<option ${i===1?'selected':''}>${year-i}</option>`).join('')}</select></label>
+ <button>Run audit</button> <button hidden>Cancel audit</button> <button>Check status</button>
+ <p role="status"></p><div></div>`;
+ $('adminBody').append(panel);
+ const [run,cancel,check]=panel.querySelectorAll('button'),select=panel.querySelector('select'),message=panel.querySelector('[role=status]'),box=panel.lastElementChild;
+ let timer,id;
+ const active=()=>panel.isConnected&&page==='Commissioner'&&adminKey;
+ async function update(action){
+  if(!active())return;
+  clearTimeout(timer);
+  run.disabled=check.disabled=cancel.disabled=true;
+  const request=body=>api('/api/admin/postseason-audit',body,adminKey);
+  try{
+   if(action!=='status')await request({action,season:Number(select.value),id});
+   if(!active())return;
+   const {job}=await request({action:'status'});
+   if(!active())return;
+   const busy=['running','cancelling'].includes(job?.state),p=job?.progress||{};
+   id=job?.id;
+   run.disabled=select.disabled=busy;
+   cancel.hidden=!busy;
+   message.textContent=job?[p.season,job.state,busy?p.phase:'',busy&&p.total?p.completed+'/'+p.total:'',job.error].filter(Boolean).join(' · '):'Ready';
+   box.replaceChildren();
+   if(job?.result)showPostseasonAudit(box,job.result);
+   if(busy)timer=setTimeout(()=>update('status'),5000);
+  }catch(e){message.textContent=e.message;run.disabled=false}
+  finally{check.disabled=cancel.disabled=false}
+ }
+ run.onclick=()=>update('start');
+ cancel.onclick=()=>update('cancel');
+ check.onclick=()=>update('status');
+ update('status');
+};
 const adminNavigationBase=loadAdmin;
 function adminCategory(title){
  if(/participant|invitation/i.test(title))return 'Participants';
  if(/competition status|activity log/i.test(title))return 'Overview';
  if(/annual competition|player pool|create first season/i.test(title))return 'Competition';
  if(/scoring coefficients/i.test(title))return 'Scoring & rules';
- if(/database protection|diagnostic status|connectivity test|compatibility test/i.test(title))return 'System & diagnostics';
+ if(/postseason audit|database protection|diagnostic status|connectivity test|compatibility test/i.test(title))return 'System & diagnostics';
  if(/statistics|stat correction|score update|scoring publication|provisional standings/i.test(title))return 'Live statistics';
  return 'Other tools';
 }
