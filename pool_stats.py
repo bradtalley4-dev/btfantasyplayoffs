@@ -1,11 +1,11 @@
 """Regular-season reference scores, never postseason scoring records."""
 from decimal import Decimal, InvalidOperation
-from scoring import BASE, RULES
+from scoring import BASE, new_season_rules
 from pool_draft import rows
 
 def enrich(draft, path):
     players={p['id']:p for p in draft['players']}
-    totals={}; seen=set()
+    totals={}; seen=set(); rules=new_season_rules(draft['season'])
     for r in rows(path, {'season','season_type','week','player_id','game_id'}|set(BASE)):
         if r['season']!=draft['season'] or r['season_type']!='REG' or r['player_id'] not in players or int(r['week'])>draft['week']: continue
         i=r['player_id']; key=(i,r['game_id'])
@@ -15,7 +15,7 @@ def enrich(draft, path):
             values={k:Decimal(r[k] or '0') for k in BASE}
         except InvalidOperation as e: raise ValueError('Invalid regular-season statistic') from e
         if not all(v.is_finite() for v in values.values()): raise ValueError('Nonfinite regular-season statistic')
-        points=sum(v*Decimal(str(RULES[players[i]['pos']][k])) for k,v in values.items())
+        points=sum(v*Decimal(str(rules[players[i]['pos']][k])) for k,v in values.items())
         total,count=totals.get(i,(Decimal(0),0)); totals[i]=(total+points,count+1)
     for i,p in players.items():
         total,count=totals.get(i,(Decimal(0),0))

@@ -27,6 +27,9 @@ class Store:
   with self.tx():
    self.db.execute('INSERT INTO season(id,deadline) VALUES (?,?)',(y,deadline)); self.db.executemany('INSERT INTO team VALUES (?,?)',[(y,t) for t in set(teams)]); self.db.executemany('INSERT INTO player VALUES (?,?,?,?,?)',[(y,p['id'],p['name'],p['team'],p['pos']) for p in players])
    self.db.executemany("INSERT INTO player_reference VALUES (?,?,?,?)",[(y,p["id"],p["reference_games"],p.get("reference_ppg")) for p in players if p.get("reference_games") is not None])
+   self._initialize_season_rules(y)
+ def _initialize_season_rules(self,y):
+  pass
  def invite(self,y,name):
   token=secrets.token_urlsafe(32); name=name.strip()
   if not name or len(name)>100: raise ValueError('Invalid name')

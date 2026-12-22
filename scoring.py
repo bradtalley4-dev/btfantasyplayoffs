@@ -3,11 +3,16 @@ from decimal import Decimal
 from backend import Store,conf
 BASE=dict(passing_yards=.04,passing_tds=4,passing_interceptions=-2,carries=.25,rushing_yards=.1,rushing_tds=6,receiving_yards=.1,receiving_tds=6,fumbles_lost_total=-2,def_sacks=8,def_tackles_for_loss=4,def_qb_hits=3,def_pass_defended=6,def_interceptions=10,fumble_recovery_opp=4,def_tds=6,special_teams_tds=6,kickoff_return_yards=.05,punt_return_yards=.1,receptions=1,def_tackles_solo=2,def_tackle_assists=1)
 RULES={p:{**BASE,**({'receptions':1.5} if p=='WR' else {'receptions':3} if p=='TE' else {'def_tackles_solo':2.5,'def_tackle_assists':1.5} if p=='DB' else {'def_tackles_for_loss':6,'def_qb_hits':5} if p=='DL' else {})} for p in ('QB','RB','WR','TE','DL','LB','DB')}
+UNIVERSAL_IDP=dict(def_tackles_solo=1.25,def_tackle_assists=.75,def_sacks=14,def_tackles_for_loss=3,def_qb_hits=4,def_pass_defended=10,def_interceptions=12,fumble_recovery_opp=4,def_tds=6)
+def new_season_rules(y):
+ return {p:{**weights,**(UNIVERSAL_IDP if p in ('DL','LB','DB') and str(y).isdigit() and int(y)>=2026 else {})} for p,weights in RULES.items()}
 D=lambda x:Decimal(str(x))
 ROUNDS=('WC','DIV','CONF','SB')
 class ScoringStore(Store):
  def __init__(self,path):
   super().__init__(path); self.db.executescript('''CREATE TABLE IF NOT EXISTS scoring_config(season TEXT PRIMARY KEY REFERENCES season(id),rules TEXT NOT NULL); CREATE TABLE IF NOT EXISTS game(season TEXT REFERENCES season(id),id TEXT,round TEXT,home TEXT,away TEXT,PRIMARY KEY(season,id)); CREATE TABLE IF NOT EXISTS stat(season TEXT,game TEXT,player TEXT,values_json TEXT,PRIMARY KEY(season,game,player),FOREIGN KEY(season,game) REFERENCES game(season,id),FOREIGN KEY(season,player) REFERENCES player(season,id));''')
+ def _initialize_season_rules(self,y):
+  self.db.execute("INSERT INTO scoring_config VALUES (?,?)",(y,json.dumps(new_season_rules(y))))
  def rules(self,y):
   self.state(y); r=self.db.execute('SELECT rules FROM scoring_config WHERE season=?',(y,)).fetchone(); return json.loads(r[0]) if r else RULES
  def configure(self,y,rules):
