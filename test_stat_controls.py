@@ -57,10 +57,10 @@ class Feed:
         return [row(**self.fields)]
 
 
-def decide(store, category, value=None, action='confirm'):
+def decide(store, category, value=None, action='confirm', withdrawal=False):
     items = review_queue(store,Y)['items']
     item, = [i for i in items if i['category']==category]
-    return review_queue(store,Y,dict(item=item,action=action,confirmed=True,value=value))
+    return review_queue(store,Y,dict(item=item,action=action,confirmed=True,value=value,confirm_withdrawal=withdrawal))
 
 
 def csv_import(store, path, **fields):
@@ -110,7 +110,9 @@ def test_duplicate_td_and_review_publication(competition):
         assert publish(store,Y,G,plan['token'],confirmed=True,coverage_reviewed=True,
                        reason='fictional test')['changed']==expected
     assert store.dashboard(Y)['leaders'][0]['score']==6
-    assert decide(store,'def_tds',action='remove')['count']==1
+    with pytest.raises(ValueError,match='withdrawal'):
+        decide(store,'def_tds',action='remove')
+    assert decide(store,'def_tds',action='remove',withdrawal=True)['count']==1
     assert not inspect(store,Y,G)['ready']
 
 
@@ -265,3 +267,109 @@ def test_api_review_authentication_and_validation(competition,monkeypatch):
         finally:
             http.shutdown()
             thread.join()
+
+
+def legacy_schema(store):
+    # Model the pre-controls schema. No provenance or migration marker existed.
+    for table in ('stat_protection_migration', 'stat_override', 'stat_provider'):
+        store.db.execute('DROP TABLE '+table)
+
+
+def test_legacy_refresh_alert_release_and_restore(competition, tmp_path):
+    from backup import copy_database
+    store, _, path = competition
+    legacy_schema(store)
+    original = dict(def_sacks=2, def_tds=1, def_interceptions=0)
+    store.db.execute('INSERT INTO stat VALUES (?,?,?,?)', (*KEY,json.dumps(original)))
+    before = store.standings(Y)
+    upgraded = LifecycleStore(path)
+    with closing(upgraded.db):
+        assert read_row(upgraded.db,KEY) == original
+        for _ in range(2):
+            csv_import(upgraded,path,def_interceptions=1)
+            assert upgraded.standings(Y) == before
+            queue = review_queue(upgraded,Y)
+            assert queue['count'] == 3
+            assert {i['category'] for i in queue['items'] if i['attention']} == set(original)
+        item = next(i for i in queue['items'] if i['category']=='def_sacks')
+        assert item['override']['source']=='legacy:unknown'
+        assert float(item['removal']['standard'])==-28
+        assert float(item['removal']['power'])==-35
+        decide(upgraded,'def_sacks',action='remove')
+        assert read_row(upgraded.db,KEY)['def_sacks']==0
+    backup = tmp_path/'backup.db'
+    restored = tmp_path/'restored.db'
+    copy_database(path,backup)
+    copy_database(backup,restored)
+    reopened = LifecycleStore(restored)
+    with closing(reopened.db):
+        csv_import(reopened,restored,def_sacks=3,def_interceptions=1)
+        values=read_row(reopened.db,KEY)
+        assert values['def_sacks']==3 and float(values['def_tds'])==1
+        assert float(values['def_interceptions'])==0
+        assert review_queue(reopened,Y)['count']==2
+
+
+@pytest.mark.parametrize('published',[None,1,2])
+def test_migrate_current_approval_on_review_first_open(competition,published):
+    store, review, path = competition
+    review.stage(*KEY,dict(ZERO,def_sacks=1),dict(ZERO,def_sacks=2))
+    legacy_schema(store)
+    if published is not None:
+        store.db.execute('INSERT INTO stat VALUES (?,?,?,?)',(*KEY,json.dumps({'def_sacks':published})))
+    store.db.execute('INSERT INTO review_decision VALUES (?,?,?,?,?,?,?,?)',
+                     (*KEY,1,'def_sacks','2','Verified box score',1234567))
+    with closing(ReviewStore(path)) as migrated:
+        for yards in (10,20,20):
+            reconcile(path,Y,{(G,P):dict(ZERO,team='BUF',def_sacks=3,rushing_yards=yards)})
+            assert migrated.get(*KEY)['values']['def_sacks']=='2'
+            assert read_row(store.db,KEY).get('def_sacks')==published
+        item=next(i for i in review_queue(store,Y)['items'] if i['category']=='def_sacks')
+        pin=item['override']
+        assert (pin['original'],pin['value'],pin['at'],pin['source'],pin['reason'])==(
+            '1','2',1234567,'legacy:supplement','Verified box score')
+        assert pin['applied'] is (published==2)
+        assert store.db.execute('SELECT count(*) FROM review_decision').fetchone()==(1,)
+        if published==1:
+            decide(store,'def_sacks',action='remove')
+            csv_import(store,path,def_sacks=0)
+            assert float(read_row(store.db,KEY)['def_sacks'])==1
+            assert {i['category'] for i in review_queue(store,Y)['items'] if i['attention']}=={'def_sacks','rushing_yards'}
+
+
+def test_no_replacement_requires_explicit_fresh_consent(competition):
+    store, _, path = competition
+    csv_import(store,path,def_sacks=2)
+    store.record(Y,G,'WC','BUF','DEN',P,{'def_sacks':3})
+    csv_import(store,path,def_sacks=None)
+    item,=review_queue(store,Y)['items']
+    impact=item['removal']
+    assert impact['withdrawal'] and impact['replacement'] is None
+    assert float(impact['points'])==42 and float(impact['power'])==-52.5
+    before=store.standings(Y)
+    with pytest.raises(ValueError,match='withdrawal'):
+        decide(store,'def_sacks',action='remove')
+    assert store.standings(Y)==before and review_queue(store,Y)['items']==[item]
+    csv_import(store,path,def_sacks=1)
+    with pytest.raises(ValueError,match='Stale'):
+        review_queue(store,Y,dict(item=item,action='remove',confirmed=True,confirm_withdrawal=True))
+    assert store.standings(Y)==before
+    csv_import(store,path,def_sacks=None)
+    assert decide(store,'def_sacks',action='remove',withdrawal=True)['count']==1
+    assert 'def_sacks' not in read_row(store.db,KEY)
+
+
+def test_archive_skipped_and_migration_rollback(competition):
+    store, review, path = competition
+    review.stage(*KEY,dict(ZERO,def_sacks=1),dict(ZERO,def_sacks=2))
+    legacy_schema(store)
+    store.db.execute('INSERT INTO stat VALUES (?,?,?,?)',(*KEY,'{"def_sacks":1}'))
+    store.db.execute('INSERT INTO review_decision VALUES (?,?,?,?,?,?,?,?)',
+                     (*KEY,1,'def_sacks','9','Invalid decision',123))
+    with pytest.raises(ValueError,match='Invalid legacy'):
+        LifecycleStore(path)
+    assert not store.db.execute("SELECT 1 FROM sqlite_master WHERE name='stat_protection_migration'").fetchone()
+    store.db.execute("INSERT INTO archive VALUES (?,'native','{}',1)",(Y,))
+    with closing(LifecycleStore(path).db) as db:
+        assert not db.execute('SELECT 1 FROM stat_override').fetchone()
+        assert read_row(db,KEY)=={'def_sacks':1}

@@ -345,7 +345,7 @@ async function loadReview(change={}) {
   let limit=20;
   const draw=()=>{
    list.replaceChildren();
-   const rows=data.items.filter(i=>(filter.value==='active'?i.override:!i.override)&&
+   const rows=data.items.filter(i=>(filter.value==='active'?i.override:i.attention)&&
     (filter.value!=='td'||['def_tds','special_teams_tds'].includes(i.category))&&
     [i.name,i.game,statLabel(i.category)].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
    rows.sort((a,b)=>Number(!!Object.keys(b.signals).length)-Number(!!Object.keys(a.signals).length));
@@ -354,23 +354,33 @@ async function loadReview(change={}) {
     const card=document.createElement('article'), td=['def_tds','special_teams_tds'].includes(i.category);
     const notes=Object.entries({...i.signals,...i.dispute}).map(([k,v])=>statLabel(k)+' '+v);
     const current=i.override;
+    if(current?.source==='legacy:unknown')notes.unshift('Protected pre-upgrade value · original source unknown');
+    if(current?.reason)notes.push('Approval reason: '+current.reason);
     card.innerHTML=`<strong>${esc(i.name)} · ${esc(statLabel(i.category))}</strong>
      <small>${esc(i.game)} · Published: ${esc(i.official??'—')} · Review: ${esc(i.observed??'unavailable')}${i.observation_source==='retained'?' (previous value)':''} · Import: ${esc(i.provider??'—')}</small>
      <small>${esc(notes.join(' · ')||(!current?'Missing or retained statistic':''))}</small>
      ${current?`<small>Original: ${esc(current.original??'unknown')} → ${esc(current.value)} · ${esc(current.source)} · ${esc(new Date(current.at*1000).toLocaleString())}</small>`:''}
      <div><input type="number" required step="${td?'1':'any'}" aria-label="Corrected total" placeholder="Total">
-     <button data-action="confirm">${current?'Edit':'Confirm'}</button>
+     <button data-action="confirm">${current&&i.attention?'Confirm total':current?'Edit':'Confirm'}</button>
      ${current?'<button data-action="remove">Remove override</button>':td?'<button data-action="dismiss">Dismiss (0)</button>':''}</div>`;
     const input=card.querySelector('input');
     input.value=current?.value??(Object.keys(i.signals).length||i.observation_source==='retained'?'':i.observed??'');
     for(const button of card.querySelectorAll('button'))button.onclick=async()=>{
      const action=button.dataset.action;
      if(action==='confirm'&&!input.reportValidity())return;
-     const text=action==='remove'?'Remove this override? Published corrections revert to the latest eligible import. If unavailable, the points are withdrawn pending review.':
-       i.published?'Apply this verified total to official standings?':'Save for review only? Publication is a separate step.';
-     if(!confirm(text))return;
+     let withdrawal=false;
+     if(action==='remove'){
+      const m=i.removal;
+      const impact=m.review_only?'Only the review value will change. Published standings stay unchanged.':
+       `Published total ${i.official} → ${m.replacement??'unavailable'}.
+Standard points ${m.points} → ${m.after} (change ${m.standard}).
+Power Player change ${m.power}.${m.super_bowl?' Correct predictions also change the bonus by 25% of that slot’s change.':''}`;
+      if(!confirm(`Remove override for ${i.name}, ${statLabel(i.category)} · ${i.game}?\n${impact}`))return;
+      withdrawal=m.withdrawal;
+      if(withdrawal&&!confirm('No verified replacement is available. Withdraw this statistic from official scoring and send it back for review?'))return;
+     }else if(!confirm(i.published?'Apply this verified total to official standings?':'Save for review only? Publication is a separate step.'))return;
      button.disabled=true;
-     await loadReview({action,item:i,value:input.valueAsNumber,confirmed:true});
+     await loadReview({action,item:i,value:input.valueAsNumber,confirmed:true,confirm_withdrawal:withdrawal});
      button.disabled=false;
      if($('statSave')){$('statSave').disabled=true;statLoadedKey=null}
     };

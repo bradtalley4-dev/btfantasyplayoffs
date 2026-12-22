@@ -6,7 +6,7 @@ import stat_controls as controls
 class ReviewStore:
     def __init__(self, path):
         self.db=sqlite3.connect(path)
-        self.db.executescript(controls.SCHEMA)
+        controls.initialize(self.db)
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS reviewed_identity(provider TEXT, external_id TEXT, reference_id TEXT NOT NULL, PRIMARY KEY(provider,external_id), UNIQUE(provider,reference_id));
         CREATE TABLE IF NOT EXISTS review_snapshot(season TEXT, game TEXT, player TEXT, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(season,game,player));

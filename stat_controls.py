@@ -20,6 +20,54 @@ CREATE TABLE IF NOT EXISTS stat_provider(
 """
 
 
+def initialize(db):
+    """Install protection before either a review refresh or a scoring write."""
+    db.executescript(SCHEMA)
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'stat' not in tables or 'stat_protection_migration' in tables:
+        return
+    # The marker, pins and approval metadata commit together. A second opener
+    # must recheck the marker after obtaining the SQLite write lock.
+    with db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='stat_protection_migration'").fetchone():
+            return
+        db.execute('CREATE TABLE stat_protection_migration (completed REAL NOT NULL)')
+        archived = {r[0] for r in db.execute('SELECT id FROM archive')} if 'archive' in tables else set()
+        now = time.time()
+        insert = '''INSERT INTO stat_override VALUES (?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(season,game,player,category) DO NOTHING'''
+        if {'review_snapshot','review_decision'} <= tables:
+            # Only the current revision was effective before upgrade. Older
+            # revisions remain historical and must never resurrect a release.
+            rows = db.execute('''SELECT d.season,d.game,d.player,d.category,d.value,d.at,r.payload
+                FROM review_decision d JOIN review_snapshot r USING(season,game,player,revision)
+                JOIN game g ON g.season=d.season AND g.id=d.game
+                JOIN player p ON p.season=d.season AND p.id=d.player AND p.team IN (g.home,g.away)''')
+            for season, game, player, field, value, at, payload in rows:
+                if season in archived:
+                    continue
+                dispute = json.loads(payload)['disputes'][field]
+                source = next((s for s in ('live','supplement') if dispute[s] == value), None)
+                if source is None:
+                    raise ValueError('Invalid legacy review decision')
+                key = (season,game,player)
+                # A review decision can differ from the official record.
+                # Keep publication explicit, even after the migration.
+                applied = read_row(db,key).get(field)
+                matches = applied is not None and float(applied) == float(value)
+                db.execute(insert, (*key,field,dispute['live'],value,'legacy:'+source,at,int(matches)))
+        for season, game, player, raw in db.execute('SELECT season,game,player,values_json FROM stat'):
+            if season in archived:
+                continue
+            key = (season,game,player)
+            known = read_row(db,key,True)
+            for field, value in json.loads(raw).items():
+                if value is not None and field not in known:
+                    db.execute(insert, (*key,field,None,str(value),'legacy:unknown',now,1))
+        db.execute('INSERT INTO stat_protection_migration VALUES (?)',(now,))
+
+
 def overrides(db, key):
     rows = db.execute('SELECT category,original,value,source,at,applied FROM stat_override '
                       'WHERE season=? AND game=? AND player=?', key)
@@ -137,13 +185,14 @@ def items(store, season):
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
             keys.update(db.execute(f'SELECT game,player FROM {table} WHERE season=?', (season,)))
     results = []
+    rules = store.rules(season)
     for game, player in sorted(keys):
         key = (season, game, player)
-        who = db.execute('''SELECT p.name,p.pos FROM player p JOIN game g ON p.season=g.season
+        who = db.execute('''SELECT p.name,p.pos,g.round FROM player p JOIN game g ON p.season=g.season
                             AND p.team IN (g.home,g.away) WHERE p.season=? AND g.id=? AND p.id=?''', key).fetchone()
         if not who:
             continue
-        name, pos = who
+        name, pos, round_name = who
         active = overrides(db, key)
         provider = read_row(db, key, True)
         official = read_row(db, key)
@@ -170,8 +219,41 @@ def items(store, season):
                         observation_source=raw.get('sources', {}).get(k),
                         dispute=raw.get('disputes', {}).get(k), revision=raw.get('revision', 0),
                         official=official.get(k), published=published)
+            pin = item['override']
+            item['attention'] = not pin
+            if pin:
+                if pin['source'] == 'legacy:unknown':
+                    # Count conflicting evidence once, even across repeated imports.
+                    evidence = [item['observed'], *signals.values(), *(item['dispute'] or {}).values()]
+                    if k in provider:
+                        evidence.append(provider[k])
+                    conflict = any(v is not None and float(v) != float(pin['value']) for v in evidence)
+                    item['attention'] = bool(signals) or conflict or (k in provider and provider[k] is None)
+                if pin['source'] in ('legacy:live','legacy:supplement'):
+                    decision = db.execute("""SELECT reason FROM review_decision WHERE
+                        season=? AND game=? AND player=? AND category=? AND at=?""",
+                        (*key,k,pin['at'])).fetchone()
+                    pin['reason'] = decision[0] if decision else None
+                item['removal'] = removal_preview(item,rules[pos][k],round_name)
             results.append(item)
     return results
+
+
+def removal_preview(item, weight, round_name):
+    """Use the same replacement for the confirmation and the transactional write."""
+    from decimal import Decimal
+    if not item['override']['applied']:
+        return dict(review_only=True, withdrawal=False)
+    replacement = item['provider']
+    if item['category'] in TOUCHDOWNS and replacement is not None and float(replacement):
+        replacement = None
+    current = item['official']
+    points = Decimal(str(weight)) * Decimal(str(current))
+    after = Decimal(0) if replacement is None else Decimal(str(weight)) * Decimal(str(replacement))
+    delta = after - points
+    return dict(review_only=False, withdrawal=replacement is None, replacement=replacement,
+                points=str(points), after=str(after), standard=str(delta), power=str(delta*Decimal('1.25')),
+                super_bowl=round_name=='SB')
 
 
 def review_queue(store, season, change=None):
@@ -193,14 +275,28 @@ def review_queue(store, season, change=None):
                 raise ValueError('Invalid review')
             values = read_row(store.db, key)
             if action == 'remove':
+                if not item['override']:
+                    raise ValueError('No active override')
+                removal = item['removal']
+                if removal['withdrawal'] and change.get('confirm_withdrawal') is not True:
+                    raise ValueError('No eligible replacement. Confirm withdrawal separately.')
                 correct(store.db, key, k, None, None, 'commissioner', False)
                 if item['dispute']:
                     # Invalidate the revision-bound source choice without deleting its audit trail.
                     store.db.execute('UPDATE review_snapshot SET revision=revision+1 '
                                      'WHERE season=? AND game=? AND player=?', key)
+                if (not item['override']['applied'] and item['override']['source'].startswith('legacy:')
+                        and k in values and k not in read_row(store.db,key,True)):
+                    # Releasing a preview decision must not quietly release a
+                    # different pre-upgrade official value for the same field.
+                    correct(store.db, key, k, float(values[k]), None, 'legacy:unknown', True)
                 if item['override']['applied']:
-                    baseline = item['provider']
-                    if baseline is None or (k in TOUCHDOWNS and float(baseline)):
+                    baseline = removal['replacement']
+                    if baseline is None:
+                        provider = read_row(store.db,key,True)
+                        if k not in provider:
+                            provider[k] = None
+                            write_row(store.db,key,provider,True)
                         values.pop(k, None)
                     else:
                         values[k] = baseline
@@ -224,4 +320,4 @@ def review_queue(store, season, change=None):
                     values[k] = value
                     write_row(store.db, key, values)
             rows = items(store, season)
-        return dict(items=rows, count=sum(not r['override'] for r in rows), archived=archived)
+        return dict(items=rows, count=sum(r['attention'] for r in rows), archived=archived)

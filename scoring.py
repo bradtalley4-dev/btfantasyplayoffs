@@ -12,7 +12,7 @@ ROUNDS=('WC','DIV','CONF','SB')
 class ScoringStore(Store):
  def __init__(self,path):
   super().__init__(path); self.db.executescript('''CREATE TABLE IF NOT EXISTS scoring_config(season TEXT PRIMARY KEY REFERENCES season(id),rules TEXT NOT NULL); CREATE TABLE IF NOT EXISTS game(season TEXT REFERENCES season(id),id TEXT,round TEXT,home TEXT,away TEXT,PRIMARY KEY(season,id)); CREATE TABLE IF NOT EXISTS stat(season TEXT,game TEXT,player TEXT,values_json TEXT,PRIMARY KEY(season,game,player),FOREIGN KEY(season,game) REFERENCES game(season,id),FOREIGN KEY(season,player) REFERENCES player(season,id));''')
-  self.db.executescript(controls.SCHEMA)
+  controls.initialize(self.db)
  def _initialize_season_rules(self,y):
   self.db.execute("INSERT INTO scoring_config VALUES (?,?)",(y,json.dumps(new_season_rules(y))))
  def rules(self,y):
