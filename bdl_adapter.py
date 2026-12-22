@@ -4,7 +4,7 @@ from decimal import Decimal
 from provider_diagnostic import number
 from scoring import BASE
 
-FIELDS=dict(passing_yards='passing_yards',passing_tds='passing_touchdowns',passing_interceptions='passing_interceptions',carries='rushing_attempts',rushing_yards='rushing_yards',rushing_tds='rushing_touchdowns',receptions='receptions',receiving_yards='receiving_yards',receiving_tds='receiving_touchdowns',fumbles_lost_total='fumbles_lost',def_tackles_solo='solo_tackles',def_sacks='defensive_sacks',def_tackles_for_loss='tackles_for_loss',def_qb_hits='qb_hits',def_pass_defended='passes_defended',def_interceptions='defensive_interceptions',kickoff_return_yards='kick_return_yards',punt_return_yards='punt_return_yards')
+FIELDS=dict(fumble_recovery_opp='fumbles_recovered',passing_yards='passing_yards',passing_tds='passing_touchdowns',passing_interceptions='passing_interceptions',carries='rushing_attempts',rushing_yards='rushing_yards',rushing_tds='rushing_touchdowns',receptions='receptions',receiving_yards='receiving_yards',receiving_tds='receiving_touchdowns',fumbles_lost_total='fumbles_lost',def_tackles_solo='solo_tackles',def_sacks='defensive_sacks',def_tackles_for_loss='tackles_for_loss',def_qb_hits='qb_hits',def_pass_defended='passes_defended',def_interceptions='defensive_interceptions',kickoff_return_yards='kick_return_yards',punt_return_yards='punt_return_yards')
 
 def normalize(row):
     stats=dict.fromkeys(BASE)

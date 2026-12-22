@@ -1,11 +1,11 @@
 """Stage supplemental rows for reported games without publishing official scores."""
 from contextlib import closing
-import json
 from lifecycle import LifecycleStore
 from reconciliation_store import ReviewStore
 from scoreboard import games
 from scoring import BASE
-from hybrid_preview import preview
+from stat_controls import RECOVERY, recovery
+from hybrid_preview import evidence
 from identity import canonical
 from provider_diagnostic import number
 
@@ -20,22 +20,24 @@ def reconcile(path, season, rows):
         if len(aliases)!=len(eligible): raise ValueError('Ambiguous game aliases')
         pool=dict(r.db.execute('SELECT id,team FROM player WHERE season=?',(season,)))
         changed=matched=0
+        seen=set()
         for (game,p), row in rows.items():
             game=aliases.get(game,game)
             if game not in eligible or p not in pool: continue
+            if (game,p) in seen: raise ValueError('Duplicate canonical player-game')
+            seen.add((game,p))
             teams=r.db.execute('SELECT home,away FROM game WHERE season=? AND id=?',(season,game)).fetchone()
             if canonical(row['team'])!=canonical(pool[p]) or canonical(pool[p]) not in map(canonical,teams): raise ValueError('Supplement team mismatch')
-            supplemental={k:number(row[k]) for k in BASE}
-            old=r.get(season,game,p)
+            supplemental={k:number(row.get(k)) for k in BASE}
+            supplemental[RECOVERY]=recovery(row)
+            old=r.get(season,game,p,raw=True)
             live={}
             if old:
                 live={k:v for k,v in old['values'].items() if old['sources'][k]=='live'}
                 live.update({k:v['live'] for k,v in old['disputes'].items()})
-            result=preview(live,supplemental,old['values'] if old else None)
+            result=evidence(live,supplemental,old)
             matched+=1
-            if old and all(old[k]==v for k,v in result.items()): continue
-            r.db.execute('INSERT INTO review_snapshot VALUES (?,?,?,?,?) ON CONFLICT(season,game,player) DO UPDATE SET revision=excluded.revision,payload=excluded.payload',(season,game,p,old['revision']+1 if old else 1,json.dumps(result,sort_keys=True)))
-            changed+=1
+            changed+=r.save_snapshot((season,game,p),old,result)
         return dict(matched=matched,changed=changed,official=False,coverage_verified=False)
 
 def fetch_and_reconcile(path, season, provider=None):

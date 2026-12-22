@@ -1,5 +1,6 @@
 """Regular-season reference scores, never postseason scoring records."""
 from decimal import Decimal, InvalidOperation
+from stat_controls import RECOVERY, recovery
 from scoring import BASE, new_season_rules
 from pool_draft import rows
 
@@ -12,9 +13,13 @@ def enrich(draft, path):
         if not key[1] or key in seen: raise ValueError('Duplicate or missing regular-season game ID')
         seen.add(key)
         try:
-            values={k:Decimal(r[k] or '0') for k in BASE}
+            values={k:Decimal(r[k]) for k in BASE if r[k]}
+            total_recovered=recovery(r)
+            if total_recovered is not None: values[RECOVERY]=total_recovered
+            else: values.pop(RECOVERY,None)
         except InvalidOperation as e: raise ValueError('Invalid regular-season statistic') from e
         if not all(v.is_finite() for v in values.values()): raise ValueError('Nonfinite regular-season statistic')
+        if not values: continue
         points=sum(v*Decimal(str(rules[players[i]['pos']][k])) for k,v in values.items())
         total,count=totals.get(i,(Decimal(0),0)); totals[i]=(total+points,count+1)
     for i,p in players.items():

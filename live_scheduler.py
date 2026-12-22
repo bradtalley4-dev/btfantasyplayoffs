@@ -64,7 +64,7 @@ def run(database, season, *, batch=refresh_batch, supplement=fetch_and_reconcile
             prior=_read(database,season)
             summary['status_results']=status_results
             summary['postgame']=postgame
-            summary['last_success']=summary['at'] if summary['eligible'] and summary['failed']==0 else prior.get('last_success')
+            summary['last_success']=summary['at'] if summary['eligible'] and summary['failed']==0 and not postgame.get('error') and not any(x.get('error') for x in status_results) else prior.get('last_success')
             _write(database,season,summary)
             return result
         except Exception as exc:

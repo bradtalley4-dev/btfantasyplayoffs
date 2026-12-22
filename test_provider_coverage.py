@@ -16,4 +16,4 @@ class Coverage(unittest.TestCase):
         self.assertEqual(normalize_position(raw),expected)
  def test_candidate_not_scored(self):
     r=normalize(dict(player={'id':1},game={'id':2},team={'abbreviation':'BUF'},fumbles_recovered=1,interception_touchdowns=1,kick_return_touchdowns=None))
-    self.assertEqual(r['candidate_components']['fumbles_recovered'],'1'); self.assertIsNone(r['stats']['fumble_recovery_opp']); self.assertIsNone(r['stats']['def_tds']); self.assertIsNone(r['candidate_components']['kick_return_touchdowns'])
+    self.assertEqual(r['candidate_components']['fumbles_recovered'],'1'); self.assertEqual(r['stats']['fumble_recovery_opp'],'1'); self.assertIsNone(r['stats']['def_tds']); self.assertIsNone(r['candidate_components']['kick_return_touchdowns'])

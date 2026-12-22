@@ -1,10 +1,12 @@
 """Persistent, isolated review workspace. Never modifies official scoring tables."""
 import sqlite3, json, time
-from hybrid_preview import preview
+from hybrid_preview import evidence
+import stat_controls as controls
 
 class ReviewStore:
     def __init__(self, path):
         self.db=sqlite3.connect(path)
+        self.db.executescript(controls.SCHEMA)
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS reviewed_identity(provider TEXT, external_id TEXT, reference_id TEXT NOT NULL, PRIMARY KEY(provider,external_id), UNIQUE(provider,reference_id));
         CREATE TABLE IF NOT EXISTS review_snapshot(season TEXT, game TEXT, player TEXT, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(season,game,player));
@@ -19,21 +21,48 @@ class ReviewStore:
             if self.mapping(provider).get(external)!=reference: raise ValueError('Conflicting identity; no replacement allowed')
     def mapping(self,provider):
         return dict(self.db.execute('SELECT external_id,reference_id FROM reviewed_identity WHERE provider=?',(provider,)))
-    def get(self,season,game,player):
+    def get(self,season,game,player,*,raw=False):
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE name='review_snapshot'").fetchone(): return None
         row=self.db.execute('SELECT revision,payload FROM review_snapshot WHERE season=? AND game=? AND player=?',(season,game,player)).fetchone()
         if not row: return None
         decisions={k:dict(value=v,reason=r) for k,v,r in self.db.execute('SELECT category,value,reason FROM review_decision WHERE season=? AND game=? AND player=? AND revision=?',(season,game,player,row[0]))}
-        return dict(revision=row[0],**json.loads(row[1]),decisions=decisions)
-    def stage(self,season,game,player,live,postgame=None):
+        snap=dict(revision=row[0],**json.loads(row[1]),decisions=decisions)
+        if not raw:
+            # Older staging payloads predate the candidate list.
+            for field in controls.TOUCHDOWNS:
+                value=snap['values'].get(field)
+                if value is not None and float(value) and field not in snap.get('candidates',{}):
+                    snap.setdefault('candidates',{})[field]={'previous report':value}
+                    if field not in snap['pending']: snap['pending'].append(field)
+            for k, item in controls.overrides(self.db,(season,game,player)).items():
+                snap['values'][k]=item['value']
+                snap['sources'][k]='commissioner'
+                if k not in decisions or item['source'] not in ('commissioner:live','commissioner:supplement'):
+                    snap['disputes'].pop(k,None)
+                    decisions.pop(k,None)
+                snap.get('candidates',{}).pop(k,None)
+                if k in snap['pending']: snap['pending'].remove(k)
+            snap['review_required']=bool(snap['pending'] or set(snap['disputes'])-set(decisions))
+        return snap
+    def stage(self,season,game,player,live,postgame=None,components=None):
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            old=self.get(season,game,player)
-            result=preview(live,postgame,old['values'] if old else None)
-            payload=json.dumps(result,sort_keys=True)
-            if old and all(old[k]==v for k,v in result.items()): return old
-            rev=old['revision']+1 if old else 1
-            self.db.execute('INSERT INTO review_snapshot VALUES (?,?,?,?,?) ON CONFLICT(season,game,player) DO UPDATE SET revision=excluded.revision,payload=excluded.payload',(season,game,player,rev,payload))
+            old=self.get(season,game,player,raw=True)
+            result=evidence(live,postgame or {},old,components)
+            self.save_snapshot((season,game,player),old,result)
             return self.get(season,game,player)
+
+    def save_snapshot(self,key,old,result):
+        """Compare raw observations only, never the effective commissioner values."""
+        if old and {k:v for k,v in old.items() if k not in ('revision','decisions')}==result:
+            return False
+        revision=old['revision']+1 if old else 1
+        self.db.execute("""INSERT INTO review_snapshot VALUES (?,?,?,?,?)
+                           ON CONFLICT(season,game,player) DO UPDATE SET
+                           revision=excluded.revision,payload=excluded.payload""",
+                        (*key,revision,json.dumps(result,sort_keys=True)))
+        return True
+
     def decide(self,season,game,player,revision,category,source,reason):
         if not isinstance(reason,str) or not reason.strip() or len(reason)>1000: raise ValueError('Review reason required')
         with self.db:
@@ -42,5 +71,13 @@ class ReviewStore:
             if not current or current['revision']!=revision: raise ValueError('Stale review')
             dispute=current['disputes'].get(category)
             if not dispute or source not in ('live','supplement'): raise ValueError('Select a disputed source')
+            # Workspace-only diagnostics keep revision-bound source choices.
+            # In a competition an approved source also pins the chosen value.
+            if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='archive'").fetchone():
+                if self.db.execute('SELECT 1 FROM archive WHERE id=?',(season,)).fetchone():
+                    raise ValueError('Season archived')
+                if self.db.execute('SELECT 1 FROM game WHERE season=? AND id=?',(season,game)).fetchone():
+                    controls.correct(self.db,(season,game,player),category,float(dispute[source]),
+                                     dispute['live'],'commissioner:'+source,False)
             self.db.execute('INSERT INTO review_decision VALUES (?,?,?,?,?,?,?,?)',(season,game,player,revision,category,dispute[source],reason.strip(),time.time()))
             return self.get(season,game,player)

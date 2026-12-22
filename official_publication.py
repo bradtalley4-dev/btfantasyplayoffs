@@ -1,5 +1,6 @@
 """Explicit, revision-bound publication of reviewed final-game statistics."""
 import json, hashlib, time
+import stat_controls as controls
 from scoring import BASE, D
 from reconciliation_store import ReviewStore
 from provisional import player_preview
@@ -19,8 +20,10 @@ def _plan(store, season, game):
         result=player_preview(snap,pool[p],store.rules(season))
         if not result['complete']: blocked.append(p); continue
         values={**snap['values'],**{k:v['value'] for k,v in snap['decisions'].items()}}
-        if any(not D(values[k]).is_finite() for k in BASE): raise ValueError('Nonfinite statistic')
-        rows[p]=dict(revision=snap['revision'],values={k:str(D(values[k])) for k in BASE})
+        if not set(values)<=set(BASE): raise ValueError('Unknown statistic')
+        values={k:v for k,v in values.items() if v is not None}
+        if any(not D(v).is_finite() for v in values.values()): raise ValueError('Nonfinite statistic')
+        rows[p]=dict(revision=snap['revision'],values={k:str(D(values[k])) for k in values})
     absent=sorted(set(pool)-set(rows)-set(blocked))
     old=dict(store.db.execute('SELECT player,values_json FROM stat WHERE season=? AND game=?',(season,game)))
     selected={}
@@ -46,7 +49,15 @@ def publish(store,season,game,token,*,confirmed=False,coverage_reviewed=False,re
         if not plan['rows'] or plan['blocked']: raise ValueError('Incomplete review')
         changed=0
         for p,row in plan['rows'].items():
-            values=row['values']; old=json.loads(plan['existing'].get(p,'{}'))
+            old=json.loads(plan['existing'].get(p,'{}'))
+            values={**old,**row['values']}
+            key=(season,game,p)
+            active=controls.overrides(store.db,key)
+            baseline=controls.read_row(store.db,key,True)
+            # Only approved provider fields can become official restoration values.
+            baseline.update({k:v for k,v in row['values'].items() if k not in active})
+            controls.write_row(store.db,key,baseline,True)
+            store.db.execute('UPDATE stat_override SET applied=1 WHERE season=? AND game=? AND player=?',key)
             if set(old)==set(values) and all(D(old[k])==D(v) for k,v in values.items()): continue
             store.db.execute('INSERT OR REPLACE INTO stat VALUES (?,?,?,?)',(season,game,p,json.dumps(values,sort_keys=True))); changed+=1
         store.db.execute('INSERT INTO audit VALUES (?,?,?)',(season,time.time(),json.dumps(dict(event='Reviewed game publication',game=game,token=token,changed=changed,reason=reason.strip(),absent=plan['absent']))))

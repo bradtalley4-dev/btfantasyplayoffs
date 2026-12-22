@@ -52,7 +52,7 @@ def run(year, game, external_game, player_map, *, client=None, source=None, revi
         from contextlib import closing
         from reconciliation_store import ReviewStore
         with closing(ReviewStore(review_path)) as store:
-            result['review_snapshots']={r['player_id']:store.stage(str(year),game,r['player_id'],r['stats'],ref[(game,r['player_id'])]) for r in accepted}
+            result['review_snapshots']={r['player_id']:store.stage(str(year),game,r['player_id'],r['stats'],ref[(game,r['player_id'])],r.get('candidate_components')) for r in accepted}
 
     from collections import Counter
     from provider_diagnostic import number

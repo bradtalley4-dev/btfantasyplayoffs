@@ -23,7 +23,7 @@ def dashboard(store, path, season):
         published={(g,p):json.loads(raw) for g,p,raw in store.db.execute('SELECT game,player,values_json FROM stat WHERE season=?',(season,))}
         for key in all_keys:
             if key in published:
-                values={k:published[key].get(k,0) for k in BASE}
+                values={k:published[key].get(k) for k in BASE}
                 snapshots[key]=dict(values=values,sources=dict.fromkeys(BASE,'published'),pending=[],disputes={},decisions={},revision=0)
         if exists:
             for g,p in all_keys:

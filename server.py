@@ -56,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
  def handle_api(self,post):
   if not post and self.path=='/healthz':
    try:
-    with closing(sqlite3.connect(DB)) as db: db.execute('SELECT 1 FROM season LIMIT 1').fetchone()
+    with closing(sqlite3.connect(Path(DB).resolve().as_uri()+"?mode=ro",uri=True,timeout=2)) as db: db.execute('SELECT 1 FROM season LIMIT 1').fetchone()
     self.reply(200,{'status':'ok'})
    except sqlite3.Error: self.reply(503,{'status':'unavailable'})
    return
@@ -278,10 +278,13 @@ class Handler(BaseHTTPRequestHandler):
     if not isinstance(y,str) or not re.fullmatch(r'\d{4}',y) or not isinstance(g,str) or not 0<len(g)<=100: raise ValueError('Invalid season or game')
     if self.path.endswith('-preview'): self.reply(200,inspect(s,y,g))
     else: self.reply(200,publish(s,y,g,d.get('token'),confirmed=d.get('confirmed'),coverage_reviewed=d.get('coverage_reviewed'),reason=d.get('reason')))
+   elif self.path=='/api/admin/stat-review' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from stat_controls import review_queue
+    self.reply(200,review_queue(s,d['season'],d if 'action' in d else None))
    elif self.path=='/api/admin/provider-review' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     if d.get('confirmed') is not True: raise ValueError('Explicit review confirmation required')
-    from contextlib import closing
     from reconciliation_store import ReviewStore
     with closing(ReviewStore(DB)) as review:
      self.reply(200,review.decide(str(d.get('year')),d.get('game'),d.get('player'),d.get('revision'),d.get('category'),d.get('source'),d.get('reason')))
@@ -373,6 +376,11 @@ class Handler(BaseHTTPRequestHandler):
    elif (m:=re.fullmatch(r'/api/provisional-standings/(\d{4})',self.path)) and not post:
     from public_preview import public_preview
     self.reply(200,public_preview(s,DB,m[1],os.getenv('BT_PUBLIC_PREVIEW')=='1'))
+   elif (m:=re.fullmatch(r"/api/rules/(\d{4})",self.path)) and not post:
+    y=m[1]
+    archive=s.db.execute('SELECT snapshot FROM archive WHERE id=?',(y,)).fetchone()
+    saved=json.loads(archive[0]) if archive else {}
+    self.reply(200,dict(rules=saved.get('rules') or s.rules(y),opponent_only=bool(archive and saved.get('recovery_scope')!='all')))
    elif (m:=re.fullmatch(r"/api/dashboard/(\d{4})",self.path)) and not post: self.reply(200,s.dashboard(m[1]))
    elif (m:=re.fullmatch(r"/api/standings/(\d{4})",self.path)) and not post: self.reply(200,s.standings(m[1]))
    elif (m:=re.fullmatch(r'/api/public/(\d{4})',self.path)) and not post: self.reply(200,s.public(m[1]))

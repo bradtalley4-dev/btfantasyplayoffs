@@ -1,4 +1,5 @@
 import json,time
+import stat_controls as controls
 from decimal import Decimal
 from backend import Store,conf
 BASE=dict(passing_yards=.04,passing_tds=4,passing_interceptions=-2,carries=.25,rushing_yards=.1,rushing_tds=6,receiving_yards=.1,receiving_tds=6,fumbles_lost_total=-2,def_sacks=8,def_tackles_for_loss=4,def_qb_hits=3,def_pass_defended=6,def_interceptions=10,fumble_recovery_opp=4,def_tds=6,special_teams_tds=6,kickoff_return_yards=.05,punt_return_yards=.1,receptions=1,def_tackles_solo=2,def_tackle_assists=1)
@@ -11,13 +12,14 @@ ROUNDS=('WC','DIV','CONF','SB')
 class ScoringStore(Store):
  def __init__(self,path):
   super().__init__(path); self.db.executescript('''CREATE TABLE IF NOT EXISTS scoring_config(season TEXT PRIMARY KEY REFERENCES season(id),rules TEXT NOT NULL); CREATE TABLE IF NOT EXISTS game(season TEXT REFERENCES season(id),id TEXT,round TEXT,home TEXT,away TEXT,PRIMARY KEY(season,id)); CREATE TABLE IF NOT EXISTS stat(season TEXT,game TEXT,player TEXT,values_json TEXT,PRIMARY KEY(season,game,player),FOREIGN KEY(season,game) REFERENCES game(season,id),FOREIGN KEY(season,player) REFERENCES player(season,id));''')
+  self.db.executescript(controls.SCHEMA)
  def _initialize_season_rules(self,y):
   self.db.execute("INSERT INTO scoring_config VALUES (?,?)",(y,json.dumps(new_season_rules(y))))
  def rules(self,y):
   self.state(y); r=self.db.execute('SELECT rules FROM scoring_config WHERE season=?',(y,)).fetchone(); return json.loads(r[0]) if r else RULES
  def configure(self,y,rules):
   with self.tx():
-   if self.state(y)[1] or self.db.execute('SELECT 1 FROM entry JOIN invite USING(token_hash) WHERE season=?',(y,)).fetchone(): raise ValueError('Scoring locked')
+   if (hasattr(self,'archived') and self.archived(y)) or self.state(y)[1] or self.db.execute('SELECT 1 FROM entry JOIN invite USING(token_hash) WHERE season=?',(y,)).fetchone(): raise ValueError('Scoring locked')
    if set(rules)!=set(RULES) or any(set(rules[p])!=set(BASE) or any(type(v) not in (int,float) or not D(v).is_finite() for v in rules[p].values()) for p in rules): raise ValueError('Invalid rules')
    self.db.execute('INSERT OR REPLACE INTO scoring_config VALUES (?,?)',(y,json.dumps(rules)))
  def record(self,y,game,round_,home,away,player,stats,allow_round_change=False):
@@ -30,10 +32,11 @@ class ScoringStore(Store):
    old=self.db.execute('SELECT round,home,away FROM game WHERE season=? AND id=?',(y,game)).fetchone()
    if old and old!=(round_,home,away):
     if not (allow_round_change and y=='2099' and game.startswith('TEST-') and old[1:]==(home,away)): raise ValueError('Game metadata conflict: existing round or teams differ')
+   if self.db.execute('SELECT 1 FROM game WHERE season=? AND round=? AND id<>? AND (home IN (?,?) OR away IN (?,?))',(y,round_,game,home,away,home,away)).fetchone(): raise ValueError('Duplicate team in round')
    if round_=='SB' and self.db.execute("SELECT 1 FROM game WHERE season=? AND round='SB' AND id<>?",(y,game)).fetchone(): raise ValueError('Only one Super Bowl')
    if old and old[0]!=round_:
     self.db.execute('UPDATE game SET round=? WHERE season=? AND id=?',(round_,y,game)); self.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,time.time(),'Game round corrected: '+game+' / '+old[0]+' → '+round_))
-   self.db.execute('INSERT OR IGNORE INTO game VALUES (?,?,?,?,?)',(y,game,round_,home,away)); self.db.execute('INSERT OR REPLACE INTO stat VALUES (?,?,?,?)',(y,game,player,json.dumps(stats))); self.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,time.time(),'Stat snapshot: '+game+' / '+player))
+   self.db.execute('INSERT OR IGNORE INTO game VALUES (?,?,?,?,?)',(y,game,round_,home,away)); controls.manual(self.db,(y,game,player),stats); self.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,time.time(),'Stat snapshot: '+game+' / '+player))
  def standings(self,y):
   entries=self.public(y); rules=self.rules(y); scores={}
   for player,pos,team,r,raw in self.db.execute('SELECT p.id,p.pos,p.team,g.round,s.values_json FROM stat s JOIN game g ON g.season=s.season AND g.id=s.game JOIN player p ON p.season=s.season AND p.id=s.player WHERE s.season=?',(y,)):
@@ -58,7 +61,7 @@ class ScoringStore(Store):
   # Single read transaction keeps corrections and standings consistent.
   with self.tx():
    deadline,locked,revealed=self.state(y)
-   out=dict(revealed=bool(revealed),entries=[],leaders=[],games=[],sb=[])
+   out=dict(recorded=self.db.execute('SELECT count(*) FROM stat WHERE season=?',(y,)).fetchone()[0],archived=self.archived(y) if hasattr(self,'archived') else False,revealed=bool(revealed),entries=[],leaders=[],games=[],sb=[])
    if not revealed: return out
    rules=self.rules(y); pool={i:dict(id=i,name=n,team=t,pos=p) for i,n,t,p in self.db.execute('SELECT id,name,team,pos FROM player WHERE season=?',(y,))}
    points={}

@@ -24,6 +24,10 @@ def reference(path,season):
             if r['season']!=str(season) or r['season_type']!='POST': continue
             key=(r['game_id'],r['player_id'])
             if key in rows: raise ValueError('Duplicate reference row')
+            from stat_controls import RECOVERY, recovery
+            total=recovery(r)
+            r[RECOVERY]=str(total) if total is not None else ''
+            r.pop('fumble_recovery_own',None)
             rows[key]=r
     if not rows: raise ValueError('No reference records')
     return rows

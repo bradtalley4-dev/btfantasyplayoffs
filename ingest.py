@@ -4,6 +4,7 @@ from collections import Counter
 from decimal import Decimal, InvalidOperation
 from lifecycle import LifecycleStore
 from scoring import BASE
+from stat_controls import RECOVERY, recovery, import_values
 from identity import resolve, player_id
 
 def equivalent_stats(old, new):
@@ -33,8 +34,10 @@ def ingest(store, season, path, *, partial=False, player_map=None):
             p=player_id(row['player_id'],pool,player_map)
             if p not in pool: skipped['outside_pool']+=1; continue
             if pool[p]['team']!=row['team']: skipped['team_mismatch']+=1; continue
-            stats={k:float(row[k]) if row[k].strip() else 0 for k in BASE}
-            if not all(math.isfinite(v) for v in stats.values()): raise ValueError('Nonfinite statistic')
+            stats={k:float(row[k]) if (row[k] or '').strip() else None for k in BASE}
+            total=recovery(row)
+            stats[RECOVERY]=float(total) if total is not None else None
+            if not all(math.isfinite(v) for v in stats.values() if v is not None): raise ValueError('Nonfinite statistic')
             key=(game,p)
             if key in records: raise ValueError('Duplicate player-game '+str(key))
             records[key]=stats
@@ -58,6 +61,10 @@ def ingest(store, season, path, *, partial=False, player_map=None):
             store.db.execute('INSERT OR IGNORE INTO game VALUES (?,?,?,?,?)',(season,game,*meta))
         for (game,p),stats in records.items():
             old=store.db.execute('SELECT values_json FROM stat WHERE season=? AND game=? AND player=?',(season,game,p)).fetchone()
+            stats=import_values(store.db,(season,game,p),stats)
+            if not stats:
+                changes['pending']+=1
+                continue
             if old and equivalent_stats(json.loads(old[0]),stats):
                 changes['unchanged']+=1; continue
             changes['corrected' if old else 'new']+=1
@@ -67,7 +74,7 @@ def ingest(store, season, path, *, partial=False, player_map=None):
     for game,(_,home,away) in games.items():
         for p,info in pool.items():
             if info['team'] in (home,away) and (game,p) not in records: missing.append((game,p))
-    return dict(games=len(games),records=len(records),skipped=dict(skipped),pool_game_rows_absent=len(missing),finality_verified=False,partial=partial,changes={k:changes[k] for k in ('new','corrected','unchanged')})
+    return dict(games=len(games),records=len(records),skipped=dict(skipped),pool_game_rows_absent=len(missing),pending_rows=changes["pending"],finality_verified=False,partial=partial,changes={k:changes[k] for k in ('new','corrected','unchanged')})
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('database'); parser.add_argument('season'); parser.add_argument('csv'); a=parser.parse_args(); s=LifecycleStore(a.database)

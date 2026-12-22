@@ -6,8 +6,7 @@ from reconciliation_store import ReviewStore
 from provider_identity import translate
 from provider_workflow import suggestions
 from identity import canonical
-from hybrid_preview import preview
-import json
+from hybrid_preview import evidence
 
 def refresh(path, season, game, *, client=None):
     season=str(season)
@@ -31,20 +30,20 @@ def refresh(path, season, game, *, client=None):
             if context(s)!=ref: raise ValueError('Pool changed during retrieval')
             mapping=review.mapping('bdl')
             accepted,unresolved=translate(rows,mapping,{external:game},ref)
+            if len({r["player_id"] for r in accepted})!=len(accepted): raise ValueError("Duplicate player-game")
             changed=0
             for r in accepted:
-                p=r['player_id']; old=review.get(season,game,p)
+                p=r['player_id']; old=review.get(season,game,p,raw=True)
                 # Retain independently observed evidence, but accept fresh live corrections.
                 supplemental={}
                 live={}
                 if old:
                     supplemental={k:v for k,v in old['values'].items() if old['sources'][k]=='supplement'}
+                    supplemental.update(old.get('agreed',{}))
                     supplemental.update({k:v['supplement'] for k,v in old['disputes'].items()})
                     live={k:v for k,v in old['values'].items() if old['sources'][k]=='live'}
                     live.update({k:v['live'] for k,v in old['disputes'].items()})
-                live.update({k:v for k,v in r['stats'].items() if v is not None})
-                result=preview(live,supplemental,previous=old['values'] if old else None)
-                if old and all(old[k]==v for k,v in result.items()): continue
-                review.db.execute('INSERT INTO review_snapshot VALUES (?,?,?,?,?) ON CONFLICT(season,game,player) DO UPDATE SET revision=excluded.revision,payload=excluded.payload',(season,game,p,old['revision']+1 if old else 1,json.dumps(result,sort_keys=True)))
-                changed+=1
+                live.update(r['stats'])
+                result=evidence(live,supplemental,old,r.get('candidate_components',{}))
+                changed+=review.save_snapshot((season,game,p),old,result)
             return dict(official=False,game=game,provider_game=external,received=len(rows),matched=len(accepted),changed=changed,unresolved=unresolved,mapping_suggestions=suggestions(rows,ref,mapping),coverage_verified=False)

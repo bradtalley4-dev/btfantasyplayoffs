@@ -31,7 +31,7 @@ class LifecycleStore(ScoringStore):
    from integrity import review
    check=review(self,y)
    if not check['ready']: raise ValueError('; '.join(check['errors']))
-   self.db.execute('INSERT INTO archive VALUES (?,?,?,?)',(y,'native',json.dumps(dict(rows=rows,rules=self.rules(y),integrity=check)),time.time()))
+   self.db.execute('INSERT INTO archive VALUES (?,?,?,?)',(y,'native',json.dumps(dict(rows=rows,rules=self.rules(y),integrity=check,recovery_scope='all')),time.time()))
  def history(self):
   return [dict(id=y,source=source,**json.loads(raw)) for y,source,raw in self.db.execute('SELECT id,source,snapshot FROM archive ORDER BY id DESC')]
  def import_legacy(self,label,rows):
