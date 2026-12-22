@@ -376,6 +376,12 @@ class Handler(BaseHTTPRequestHandler):
    elif (m:=re.fullmatch(r"/api/dashboard/(\d{4})",self.path)) and not post: self.reply(200,s.dashboard(m[1]))
    elif (m:=re.fullmatch(r"/api/standings/(\d{4})",self.path)) and not post: self.reply(200,s.standings(m[1]))
    elif (m:=re.fullmatch(r'/api/public/(\d{4})',self.path)) and not post: self.reply(200,s.public(m[1]))
+   elif self.path=='/api/admin/stat-context' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    y=d['season']; s.state(y)
+    games=[dict(id=i,round=r,home=h,away=a) for i,r,h,a in s.db.execute('SELECT id,round,home,away FROM game WHERE season=? ORDER BY id',(y,))]
+    row=s.db.execute('SELECT values_json FROM stat WHERE season=? AND game=? AND player=?',(y,d.get('game'),d.get('player'))).fetchone()
+    self.reply(200,dict(games=games,stats=json.loads(row[0]) if row else {},exists=bool(row)))
    elif (m:=re.fullmatch(r'/api/admin/status/(\d{4})',self.path)) and not post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     y=m[1]; deadline,locked,revealed=s.state(y)
@@ -401,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
      if d.get('confirmed') is not True: raise ValueError('Confirm invitation replacement')
      self.reply(200,{'token':s.rotate_invitation(y,d['name'])})
     elif self.path.endswith('invite'): self.reply(201,{'token':s.invite(y,d.get('name',''))})
-    elif self.path.endswith('/stat'): s.record(y,d['game'],d['round'],d['home'],d['away'],d['player'],d['stats']); self.reply(200,{'message':'Updated'})
+    elif self.path.endswith('/stat'): s.record(y,d['game'],d['round'],d['home'],d['away'],d['player'],d['stats'],allow_round_change=os.getenv('BT_MODE')=='staging' and d.get('confirm_round_change') is True); self.reply(200,{'message':'Updated'})
     elif self.path.endswith('/rules'): s.configure(y,d['rules']); self.reply(200,{'message':'Updated'})
     else: (s.close if self.path.endswith('close') else s.reveal)(y); self.reply(200,{'message':'Updated'})
    else: self.reply(404,{'error':'Not found'})

@@ -18,8 +18,8 @@ class LifecycleStore(ScoringStore):
  def pool(self,y):
   self.state(y); return [dict(id=i,name=n,team=t,pos=p,reference_games=g,reference_ppg=a) for i,n,t,p,g,a in self.db.execute('SELECT p.id,p.name,p.team,p.pos,r.games,r.ppg FROM player p LEFT JOIN player_reference r ON p.season=r.season AND p.id=r.id WHERE p.season=?',(y,))]
  def archived(self,y): return bool(self.db.execute('SELECT 1 FROM archive WHERE id=?',(y,)).fetchone())
- def record(self,y,*args):
-  return super().record(y,*args)
+ def record(self,y,*args,**kwargs):
+  return super().record(y,*args,**kwargs)
  def archive_season(self,y,confirmed):
   if confirmed is not True: raise ValueError('Confirm all results are final')
   with self.tx():
