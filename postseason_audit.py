@@ -1,5 +1,4 @@
 """Commissioner-only historical diagnostics. No scoring or import operations."""
-from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,7 +9,7 @@ from bdl_adapter import Client
 from diagnostic_jobs import Cancelled
 from identity import canonical
 from provider_diagnostic import number, reference
-from provider_identity import translate
+from historical_comparison import compare_reference
 from scoring import BASE
 from stat_controls import RECOVERY, TOUCHDOWNS
 from updates import HTTPSProvider
@@ -45,45 +44,6 @@ def schedule(client, year):
         cursors.add(str(cursor))
         params['cursor'] = cursor
     raise ValueError('Invalid pagination')
-
-
-def compare_reference(rows, games, ref, identities):
-    # Provider playoff week numbers differ from nflverse, including the Super Bowl.
-    pairs = {}
-    for game in {g for g,p in ref}:
-        year, week, away, home = game.split('_')
-        pair = canonical(away), canonical(home)
-        if pair in pairs:
-            raise ValueError('Ambiguous matchup')
-        pairs[pair] = game
-    mapping = {gid:pairs[g['teams']] for gid,g in games.items() if g['teams'] in pairs}
-    matched, unresolved = translate(rows, identities, mapping, ref)
-    seen, differences, events = set(), [], []
-    counts = {k:Counter() for k in BASE if k not in TOUCHDOWNS}
-    for row in matched:
-        key = row['game_id'], row['player_id']
-        seen.add(key)
-        for k, count in counts.items():
-            a, b = number(ref[key].get(k)), number(row['stats'][k])
-            if a is None or b is None:
-                count['unavailable'] += 1
-            elif a == b:
-                count['equal'] += 1
-                continue
-            else:
-                count['different'] += 1
-            if a != b and (None not in (a,b) or a or b):
-                differences.append(dict(game=key[0], player=row['player_name'], category=k,
-                                        provider=row['stats'][k], reference=ref[key].get(k)))
-    for key, record in ref.items():
-        for k in (*TOUCHDOWNS, RECOVERY):
-            value = number(record.get(k))
-            if value:
-                events.append(dict(game=key[0], player=record.get('player_display_name') or key[1],
-                                   category=k, value=str(value), matched=key in seen))
-    return dict(records=len(ref), games=len(pairs), matched=len(seen), unresolved=unresolved,
-                unmatched_reference=sorted(set(ref)-seen), categories=counts,
-                differences=differences, events=events)
 
 
 def audit(year, path, progress, client=None, source=None):

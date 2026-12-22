@@ -416,15 +416,29 @@ function showPostseasonAudit(box,r){
  box.innerHTML=`<h3>${esc(r.season)} postseason · ${fetched}/13 games with records · ${r.records} player records</h3>
  <p>Touchdown reports are grouped by player, game and category. Verify each play independently. Missing fields may be inapplicable.</p>
  ${sections('Games',['ID','Away @ home','Status','Records','Result'],r.games.map(g=>[g.id,g.teams.join(' @ '),g.status,g.records,g.result]),fetched!==13)}
- ${sections('Recoveries and touchdown candidates',['Game','Player','Category','Reports','Review'],signals,true)}
+ ${sections('Recoveries and touchdown candidates',['Game','Player','Category','Reports','Review'],signals,!c)}
  ${sections('Field coverage',['Field','Missing','Zero','Nonzero'],Object.entries(r.coverage).map(([k,v])=>[statLabel(k),v.missing,v.zero,v.nonzero]))}
  <h3>Independent comparison · nflverse</h3>`;
  if(!c)box.insertAdjacentHTML('beforeend','<p>Comparison unavailable. Check the reference file and identity registry.</p>');
- else box.insertAdjacentHTML('beforeend',`<p>${c.matched} matched using approved identities and teams · ${c.unresolved.length} unmatched provider records · ${c.unmatched_reference.length} unmatched reference records across ${c.games} reference games.</p>
- <p>${c.matched?'Only matched records are compared.':'No records could be compared.'} Review touchdowns separately. Coverage does not establish accuracy.</p>
- ${sections('Reference recoveries and touchdowns',['Game','Player','Category','Total','Matched'],c.events.map(e=>[e.game,e.player,statLabel(e.category),e.value,e.matched?'Yes':'No']))}
- ${sections('Matched field comparison',['Statistic','Equal','Different','Unavailable'],Object.entries(c.categories).map(([k,v])=>[statLabel(k),v.equal||0,v.different||0,v.unavailable||0]))}
- ${sections('Differences and missing nonzero values',['Game','Player','Statistic','Provider','Reference'],c.differences.map(d=>[d.game,d.player,statLabel(d.category),d.provider||'—',d.reference||'—']))}`);
+ else {
+  const measured=c.differences.filter(d=>d.impact);
+  const describe=signals=>Object.entries(signals).map(([k,v])=>statLabel(k)+' '+(v||'—')).join(', ');
+  const points=d=>[d.base,d.power,d.bonus,d.power_bonus].map(fmt);
+  box.insertAdjacentHTML('beforeend',`<p><strong>${c.matched} matched</strong> · ${c.methods.approved||0} approved · ${c.methods.historical||0} historical suggestions · ${c.unresolved.length} unmatched provider · ${c.missing_players.length} unmatched nflverse across ${c.games} reference games.</p>
+  <p>Historical suggestions use unique names within a team and game. They never update approved identities. Check names before relying on comparisons.</p>
+  <p role="note"><strong>${c.matched?measured.length+' measurable scoring differences · '+(c.differences.length-measured.length)+' without estimates · '+c.touchdowns.length+' matched touchdown checks':'No records could be compared.'}</strong></p>
+  <p>Estimates use provider minus nflverse and default season rules. Bonus columns show the extra amount for a correct Super Bowl pick. Missing values and unrecognized positions have no estimate. Touchdown signals are never added together.</p>
+  ${sections('Scoring differences',['Game','Player','Match','Statistic','Provider','Reference','Base','Power','Bonus','Power bonus'],
+   measured.sort((a,b)=>Math.abs(b.impact.power)-Math.abs(a.impact.power)).map(d=>[d.game,d.player,d.method,statLabel(d.category),d.provider,d.reference,...points(d.impact)]),!!measured.length)}
+  ${sections('Touchdowns to verify',['Game','Player','Match','Category','Provider','Reference','Review','Base per TD','Power per TD','Bonus per TD','Power bonus per TD'],
+   c.touchdowns.map(d=>[d.game,d.player,d.method,statLabel(d.category),describe(d.reports),d.reference||'—',d.overlap?'Possible overlap':'Verify',...(d.per_touchdown?points(d.per_touchdown):Array(4).fill('—'))]),!!c.touchdowns.length)}
+  ${sections('Differences without estimates',['Game','Player','Match','Statistic','Provider','Reference'],c.differences.filter(d=>!d.impact).map(d=>[d.game,d.player,d.method,statLabel(d.category),d.provider||'—',d.reference||'—']))}
+  ${sections('Unmatched provider records',['Game','Team','Player','ID','Reason'],c.unresolved.map(d=>[d.game_id,d.team,d.player,d.player_id,d.reason]))}
+  ${sections('Unmatched nflverse records',['Game','Team','Player','ID'],c.missing_players.map(d=>[d.game,d.team,d.player,d.reference_id]))}
+  ${sections('Historical identity suggestions',['Game','Team','Provider','Reference','Provider ID','Reference ID'],c.matches.filter(d=>d.method==='historical').map(d=>[d.game,d.team,d.player,d.reference_name,d.provider_id,d.reference_id]))}
+  ${sections('Reference recoveries and touchdowns',['Game','Player','Category','Total','Matched'],c.events.map(e=>[e.game,e.player,statLabel(e.category),e.value,e.matched?'Yes':'No']))}
+  ${sections('Matched field comparison',['Statistic','Equal','Different','Provider missing only','Reference missing only','Both missing'],Object.entries(c.categories).map(([k,v])=>[statLabel(k),v.equal||0,v.different||0,v.provider_missing||0,v.reference_missing||0,v.both_missing||0]))}`);
+ }
  const save=document.createElement('button');
  save.textContent='Download audit JSON';
  save.onclick=()=>{

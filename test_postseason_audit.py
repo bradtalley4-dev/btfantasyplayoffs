@@ -127,3 +127,56 @@ def test_full_schedule_and_cancellation(tmp_path):
             raise Cancelled()
     with pytest.raises(Cancelled):
         audit(2025,path,cancel,Playoffs(),FileProvider(path))
+
+
+def comparison(names, references, approved=None, week=22):
+    from historical_comparison import compare_reference
+    rows=[normalize(dict(player=dict(id=i, last_name=name), team=dict(abbreviation='LAR'),
+                         game=dict(id=8), receiving_yards=100, fumbles_touchdowns=1,
+                         interception_touchdowns=1, passing_yards=0))
+          for i,name in enumerate(names,1)]
+    ref={(f'2025_{week}_LA_SEA',str(i)):dict(team='LA', player_display_name=name,
+        receiving_yards='60', passing_yards='0', receptions='4', def_tds='1', position='WR')
+        for i,name in enumerate(references,1)}
+    return compare_reference(rows,{'8':dict(teams=('LAR','SEA'))},ref,approved or {})
+
+
+def test_historical_variations_and_point_scenarios():
+    result=comparison(["Mike O’Neil Jr.",'T.J. García II'],['Michael O-Neil','TJ Garcia'])
+    assert result['methods']=={'historical':2}
+    assert result['categories']['passing_yards']['equal']==2
+    assert result['categories']['receptions']['provider_missing']==2
+    assert result['categories']['def_sacks']['both_missing']==2
+    changes={d['category']:d for d in result['differences']}
+    assert changes['receptions']['impact'] is None
+    from decimal import Decimal
+    assert {k:Decimal(v) for k,v in changes['receiving_yards']['impact'].items()}==dict(
+        base=4,power=5,bonus=1,power_bonus=1.25)
+    assert len(result['touchdowns'])==2 and all(t['overlap'] for t in result['touchdowns'])
+    assert 'def_tds' not in changes
+    assert result['matches'][0]['provider']['def_tds'] is None
+    regular=comparison(['Test Player'],['Test Player'],week=19)
+    assert not Decimal(regular['differences'][0]['impact']['bonus'])
+
+
+def test_historical_ambiguity_both_directions_and_reserved_ids():
+    for left,right in [(['Matt Test','Matthew Test'],['Matt Test']),
+                       (['Matt Test'],['Matthew Test','Matt Test'])]:
+        result=comparison(left,right)
+        assert result['matched']==0
+        assert all('Ambiguous' in d['reason'] for d in result['unresolved'])
+        assert len(result['missing_players'])==len(right)
+    assert not comparison(['Matt Test'],['Matt Test'],{'20':'1'})['matched']
+    assert not comparison(['M. Test'],['Matt Test'])['matched']
+    assert comparison(['Matt Test'],['Other Name'],{'1':'1'})['methods']=={'approved':1}
+
+
+def test_cross_game_conflict_and_wrong_team():
+    from historical_comparison import historical_ids
+    rows=[dict(player_id='1',player_name='Mike Test',game_id=g,team='SEA') for g in ('1','2')]
+    ref={(g,g):dict(team='SEA',player_display_name='Mike Test') for g in ('1','2')}
+    mapping={'1':'1','2':'2'}
+    inferred,reasons=historical_ids(rows,ref,mapping,{})
+    assert not inferred and 'Conflicting' in reasons['1']
+    ref['1','1']['team']='DEN'
+    assert not historical_ids(rows[:1],ref,mapping,{})[0]
