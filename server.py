@@ -12,6 +12,8 @@ ROOT=Path(__file__).parent
 DEMO=os.environ.get('BT_DEMO','1')=='1'
 STAGING=os.environ.get('BT_STAGING_SECRET','')
 HTML=(ROOT/('index.html' if DEMO else 'production.html')).read_text()
+if os.environ.get('BT_MODE','staging')!='staging':
+ HTML=HTML.replace('/*REHEARSAL_ENABLED*/true','false')
 POOLS=json.JSONDecoder().raw_decode(HTML.split('const POOLS=',1)[1].lstrip())[0] if DEMO else {}
 DB=os.environ.get('BT_DB',str(ROOT/'competition.db'))
 ADMIN=os.environ.get('BT_ADMIN','')
@@ -72,7 +74,8 @@ class Handler(BaseHTTPRequestHandler):
   if (post or self.path.startswith('/api/admin/') or self.path in ('/api/me','/api/draft')) and not LIMITER.allow(self.client_address[0]):
    self.reply(429,{'error':'Too many requests; retry later'}); return
   audit_request=post and self.path=='/api/admin/postseason-audit'
-  s=None if audit_request else Store(DB)
+  rehearsal_request=post and self.path=='/api/admin/rehearsal'
+  s=None if audit_request or rehearsal_request else Store(DB)
   try:
    auth=self.headers.get('X-BT-Authorization',self.headers.get('Authorization','')); token=auth[7:] if auth.startswith('Bearer ') else ''
    if len(token)>512 or not token.isascii(): raise PermissionError('Invalid credential')
@@ -84,7 +87,28 @@ class Handler(BaseHTTPRequestHandler):
     d=json.loads(self.rfile.read(n));
     if not isinstance(d,dict): raise ValueError('Invalid body')
    else: d={}
-   if audit_request:
+   if rehearsal_request:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    if os.environ.get('BT_MODE','staging')!='staging': raise PermissionError('Staging only')
+    from rehearsal import Recorder
+    from live_sample import discover
+    recorder=Recorder(DB)
+    action=d.get('action')
+    if action=='games':
+     try: result=discover(d.get('year'),d.get('week'))
+     except Exception: raise ValueError('Check season, week and provider availability') from None
+     self.reply(200,result)
+     return
+    if action=='start' and d.get('confirmed') is True:
+     recorder.start(d.get('year'),d.get('week'),d.get('game'))
+    elif action=='stop' and d.get('confirmed') is True and type(d.get('id')) is int:
+     recorder.stop(d['id'])
+    elif action=='download' and type(d.get('id')) is int:
+     recorder.download(d['id'],self)
+     return
+    elif action!='status': raise ValueError('Invalid rehearsal action or missing confirmation')
+    self.reply(200,{'sessions':recorder.status()})
+   elif audit_request:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from postseason_audit import start
     if d.get('action')=='start':
@@ -477,4 +501,7 @@ if __name__=='__main__':
   try: s.state(y)
   finally: s.db.close()
   threading.Thread(target=live_loop,args=(DB,y,interval,threading.Event()),daemon=True).start()
+ if os.environ.get('BT_MODE','staging')=='staging':
+  from rehearsal import loop as rehearsal_loop
+  threading.Thread(target=rehearsal_loop,args=(DB,threading.Event()),daemon=True).start()
  ThreadingHTTPServer((os.environ.get('BT_HOST','127.0.0.1'),int(os.environ.get('PORT','8000'))),Handler).serve_forever()

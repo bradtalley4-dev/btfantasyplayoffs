@@ -548,13 +548,104 @@ loadAdmin=async function(){
  check.onclick=()=>update('status');
  update('status');
 };
+const beforeRehearsal=loadAdmin;
+loadAdmin=async function(){
+ await beforeRehearsal();
+ if(!/*REHEARSAL_ENABLED*/true||page!=='Commissioner'||!adminKey||!$('statFields')||$('rehearsalPanel'))return;
+ const panel=document.createElement('section');
+ panel.id='rehearsalPanel';
+ panel.className='panel';
+ panel.innerHTML=`<h2>Live Game Rehearsal</h2>
+ <p>Staging only · Regular season · No changes to competition scores</p>
+ <p>Start within 24 hours of kickoff. The server samples every five minutes while online, including 12 hours after the first final status, with a 48-hour limit. You can close this page. The five most recent reports are kept.</p>
+ <label>Season <input type="number" min="2000" style="width:7em"></label>
+ <label>Week <input type="number" min="1" max="18" style="width:5em"></label>
+ <button>Find games</button>
+ <select style="max-width:100%" aria-label="Rehearsal matchup"><option value="">Select matchup</option></select>
+ <button disabled>Start monitoring</button> <button>Refresh status</button>
+ <p role="status"></p><div></div>`;
+ const [year,week]=panel.querySelectorAll('input'), select=panel.querySelector('select');
+ const [find,start,reload]=panel.querySelectorAll('button');
+ const status=panel.querySelector('[role=status]'),list=panel.lastElementChild;
+ const now=new Date();
+ year.value=now.getFullYear()-(now.getMonth()<2?1:0);
+ const path='/api/admin/rehearsal',stamp=t=>t?new Date(t*1000).toLocaleString():'—';
+ let busy=false,running=false;
+ function reset(){select.length=1;start.disabled=true}
+ year.oninput=week.oninput=reset;
+ select.onchange=()=>start.disabled=busy||running||!select.value;
+ async function request(action,id){
+  if(busy||!panel.isConnected||!adminKey||page!=='Commissioner')return;
+  busy=true;
+  for(const el of panel.querySelectorAll('input,button,select'))el.disabled=true;
+  status.textContent=action==='download'?'Preparing report…':'Checking…';
+  const body={action,id,year:Number(year.value),week:Number(week.value),game:select.value,confirmed:['stop','start'].includes(action)};
+  try{
+   if(action==='download'){
+    const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-BT-Authorization':'Bearer '+adminKey},body:JSON.stringify(body)});
+    if(!res.ok)throw Error('Download failed. Refresh status and try again.');
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(await res.blob());
+    link.download='rehearsal-'+id+'.json';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    status.textContent='Report downloaded.';
+    return;
+   }
+   const data=await api(path,body,adminKey);
+   if(action==='games'){
+    reset();
+    for(const game of data.games)select.add(new Option([game.away+' @ '+game.home,game.date,game.status].filter(Boolean).join(' · '),game.id));
+    status.textContent=data.games.length+' games found';
+    return;
+   }
+   list.replaceChildren();
+   running=data.sessions.some(s=>s.state==='running');
+   status.textContent=running?'Monitoring on the server. You can close this page.':'No active rehearsal.';
+   for(const s of data.sessions){
+    const g=s.matchup, row=document.createElement('article');
+    const heading=document.createElement('h3'), info=document.createElement('p');
+    heading.textContent=g.away+' @ '+g.home+' · '+s.state+' · '+(g.status||'Awaiting status');
+    info.textContent='Started '+stamp(s.started)+' · '+s.attempts+' checks · '+s.errors+' errors · Last player data '+stamp(s.last_data);
+    if(s.state==='running')info.textContent+=' · Next check '+stamp(s.due)+' · Ends by '+stamp(s.deadline);
+    row.append(heading,info);
+    const save=document.createElement('button');
+    save.textContent='Download JSON';
+    save.onclick=()=>request('download',s.id);
+    row.append(save);
+    if(s.state==='running'){
+     const stop=document.createElement('button');
+     stop.textContent='Stop monitoring';
+     stop.onclick=()=>{if(confirm('Stop monitoring and keep the report so far?'))request('stop',s.id)};
+     row.append(stop);
+    }
+    list.append(row);
+   }
+  }catch(e){status.textContent=e.message}
+  finally{
+   busy=false;
+   for(const el of panel.querySelectorAll('input,button,select'))el.disabled=false;
+   find.disabled=year.disabled=week.disabled=select.disabled=running;
+   select.onchange();
+  }
+ }
+ find.onclick=()=>request('games');
+ start.onclick=()=>{if(confirm('Monitor '+select.selectedOptions[0].text+'? This uses the provider API and keeps the latest five reports.'))request('start')};
+ reload.onclick=()=>request('status');
+ $('adminBody').append(panel);
+ await request('status');
+ const timer=setInterval(()=>{
+  if(!panel.isConnected||!adminKey||page!=='Commissioner')clearInterval(timer);
+  else if(running&&!document.hidden)request('status');
+ },30000);
+};
 const adminNavigationBase=loadAdmin;
 function adminCategory(title){
  if(/participant|invitation/i.test(title))return 'Participants';
  if(/competition status|activity log/i.test(title))return 'Overview';
  if(/annual competition|player pool|create first season/i.test(title))return 'Competition';
  if(/scoring coefficients/i.test(title))return 'Scoring & rules';
- if(/postseason audit|database protection|diagnostic status|connectivity test|compatibility test/i.test(title))return 'System & diagnostics';
+ if(/live game rehearsal|postseason audit|database protection|diagnostic status|connectivity test|compatibility test/i.test(title))return 'System & diagnostics';
  if(/statistics|stat correction|score update|scoring publication|provisional standings/i.test(title))return 'Live statistics';
  return 'Other tools';
 }

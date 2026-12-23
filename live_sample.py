@@ -22,7 +22,7 @@ def discover(year, week, client=None):
             if str(row.get('season'))!=str(year) or str(row.get('week'))!=str(week) or row.get('postseason') is not False: continue
             gid=str(row['id'])
             if not gid.isascii() or not gid.isdigit() or gid in games: raise ValueError('Invalid or duplicate game ID')
-            games[gid]={'id':gid,'away':row['visitor_team']['abbreviation'],'home':row['home_team']['abbreviation'],'status':row.get('status'),'date':row.get('date')}
+            games[gid]={'id':gid,'away':row['visitor_team']['abbreviation'],'home':row['home_team']['abbreviation'],'status':row.get('status'),'date':row.get('date'), 'home_score':row.get('home_score'), 'away_score':row.get('visitor_score'), 'period':row.get('period'), 'clock':row.get('time')}
         cursor=page['meta'].get('next_cursor')
         if cursor is None: return {'games':list(games.values()),'season':year,'week':week}
         if not isinstance(cursor,(int,str)) or cursor in seen: raise ValueError('Invalid game pagination cursor')
