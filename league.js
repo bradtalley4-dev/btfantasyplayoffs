@@ -1,0 +1,258 @@
+const availabilityNames={IR:'Injured reserve',SUS:'Suspended',PUP:'Physically unable to perform',NFI:'Non-football injury',OUT:'Out',DOUB:'Doubtful',QUES:'Questionable',UNK:'Unverified designation'};
+const leagueTime=t=>t?new Date(t*1000).toLocaleString():'unavailable';
+function badge(p){
+ if(!p?.status)return '';
+ const label=availabilityNames[p.status]+' · '+(p.manual?'Commissioner':p.report_week?'Report week '+p.report_week:'Roster')+' · Updated '+leagueTime(p.status_at);
+ return `<span class="availability ${esc(p.status)}" title="${esc(label)}" aria-label="${esc(label)}">${esc(p.status)}</span>`;
+}
+const statusNote='<details><summary>Availability and scoring guide</summary><p>'+Object.entries(availabilityNames).map(([k,v])=>badge({status:k})+' '+v).join(' ')+'</p><p>Reports may be delayed. No label does not guarantee participation. All listed players remain selectable. Check before final submission. * Partial scores use only reported statistics.</p></details>';
+const scoreText=n=>n==null?'—':fmt(n);
+function researchRow(p){
+ const weeks=[...(p.weekly||[])].sort((a,b)=>a.week-b.week);
+ const scores=weeks.map(w=>w.points).filter(n=>n!=null);
+ const recent=n=>scores.length?sum(scores.slice(-n))/Math.min(n,scores.length):null;
+ const avg=p.reference_ppg;
+ return {...p,weeks,metrics:[p.reference_games,avg,recent(3),recent(5),scores.length?Math.max(...scores):null,scores.length?Math.min(...scores):null,avg==null?null:avg*1.25]};
+}
+const metrics=['Games','Avg','Last 3','Last 5','High','Low','Power avg'];
+function profile(players){
+ const box=document.createElement('dialog');
+ box.className='league-profile';
+ box.innerHTML='<form method="dialog"><button>Close</button></form><h2>Regular season</h2>'+
+ table(['Player',...metrics],players.map(p=>[esc(p.name)+badge(p),...p.metrics.map(scoreText)]))+
+ players.map(p=>{
+  const peak=Math.max(1,...p.weeks.map(w=>Math.abs(w.points)));
+  return `<h3>${esc(p.name)} · ${esc(p.team)} · ${esc(p.pos)}${badge(p)}</h3>
+   <p>Availability updated ${leagueTime(p.status_at)} · Stats imported ${leagueTime(p.research_at)}</p>`+
+   (p.weeks.length?'<div class="league-chart" aria-hidden="true">'+p.weeks.map(w=>
+    `<div title="${scoreText(w.points)}" style="height:${Math.max(1,100*Math.abs(w.points)/peak)}%;background:${w.points<0?'#b21c2d':'#275481'}"><small>${esc(w.week)}</small></div>`).join('')+'</div>'+
+   table(['Week','Team','Opponent','Points','Power','Reported stats'],p.weeks.map(w=>[
+    esc(w.week),esc(w.team)||'—',esc(w.opponent)||'—',scoreText(w.points)+(w.missing.length?'*':''),w.points==null?'—':fmt(w.points*1.25),
+    '<details><summary>Breakdown</summary>'+Object.entries(w.values).map(([k,v])=>esc(statLabel(k))+' '+esc(v)).join('<br>')+
+    (w.missing.length?'<p>Unavailable: '+w.missing.map(k=>esc(statLabel(k))).join(', ')+'</p>':'')+'</details>'])):'<p>No weekly records available.</p>');
+ }).join('')+statusNote;
+ document.body.append(box);
+ box.onclose=()=>box.remove();
+ box.showModal();
+}
+async function study(y){
+ const {players}=await api('/api/research/'+y);
+ return POOLS[y].map(p=>researchRow({...p,...(Object.hasOwn(players,p.id)?players[p.id]:{})}));
+}
+async function research(root,y){
+ root.innerHTML='<h2>Player research</h2><p>Loading player records…</p>';
+ const players=await study(y);
+ if(!root.isConnected)return;
+ const chosen=new Set();
+ let sort=1, direction=-1;
+ const filter=(id,title,list)=>`<select aria-label="${title}" id="${id}"><option value="">All ${title}</option>${list.map(v=>'<option>'+esc(v)+'</option>').join('')}</select>`;
+ root.innerHTML=`<h2>Player research · ${esc(y)}</h2><section class="panel">
+ <p>Regular season under this competition’s rules. Averages use recorded games, including partial scores (*). Missing weeks are excluded. Power average adds 25%.</p>${statusNote}
+ <div class="league-tools"><input id="look" type="search" placeholder="Search players">
+ ${filter('teamFilter','teams',[...new Set(players.map(p=>p.team))].sort())}
+ ${filter('posFilter','positions',[...OFF,...DEF])}${filter('sideFilter','units',['Offense','Defense'])}
+ ${filter('confFilter','conferences',['AFC','NFC'])}
+ <label><input id="healthy" type="checkbox"> Hide flagged players</label></div>
+ <div class="league-tools"><button id="compare">Compare</button><button id="resetStudy">Reset</button><span id="found"></span></div></section><div id="studyRows" class="research-grid"></div>`;
+ function draw(){
+  const list=players.filter(p=>p.name.toLowerCase().includes($('look').value.trim().toLowerCase())&&
+   (!$('teamFilter').value||$('teamFilter').value===p.team)&&(!$('posFilter').value||$('posFilter').value===p.pos)&&
+   (!$('confFilter').value||$('confFilter').value===conf(p.team))&&(!$('healthy').checked||!p.status)&&
+   (!$('sideFilter').value||$('sideFilter').value===(OFF.includes(p.pos)?'Offense':'Defense')));
+  list.sort((a,b)=>{
+   const x=a.metrics[sort],z=b.metrics[sort];
+   if(sort===-1)return direction*a.name.localeCompare(b.name);
+   return (x==null)-(z==null)||direction*(x-z)||a.name.localeCompare(b.name);
+  });
+  $('found').textContent=list.length+' players';
+  $('compare').disabled=chosen.size<2;
+  $('compare').textContent='Compare ('+chosen.size+'/4)';
+  $('studyRows').innerHTML=table(['Pick',...['Player',...metrics].map((m,i)=>`<button data-sort="${i-1}">${m}${sort===i-1?direction>0?' ↑':' ↓':''}</button>`)],list.map((p,i)=>[
+    `<input aria-label="Compare ${esc(p.name)}" type="checkbox" data-index="${i}" ${chosen.has(p)?'checked':chosen.size>=4?'disabled':''}>`,
+    `<button data-profile="${i}">${esc(p.name)}${badge(p)}${p.partial?'*':''}</button> ${esc(p.team)} · ${esc(p.pos)}`,...p.metrics.map((v,j)=>j?scoreText(v):esc(v??'—'))]));
+  $('studyRows').onclick=e=>{
+   const d=e.target.closest('button,input')?.dataset;
+   if(!d)return;
+   if(d.profile!=null)return profile([list[d.profile]]);
+   if(d.sort!=null){direction=sort===+d.sort?-direction:-1;sort=+d.sort}
+   if(d.index!=null){const p=list[d.index];chosen.has(p)?chosen.delete(p):chosen.add(p)}
+   draw();
+  };
+ }
+ root.querySelector('section').oninput=draw;
+ $('compare').onclick=()=>profile([...chosen]);
+ $('resetStudy').onclick=render;
+ draw();
+}
+
+function leagueChat(root,season){
+ const token=adminKey||inviteToken;
+ root.className='panel league-chat';
+ root.innerHTML='<h2>League chat</h2>';
+ if(!token){root.append('Use your private invitation or connect as commissioner.');return}
+ root.insertAdjacentHTML('beforeend',`<div class="league-tools" id="rooms"></div>
+ <form hidden><div id="answer"></div><textarea maxlength="1500" rows="3" required placeholder="Write to your league" aria-label="Message"></textarea><button>Send</button></form>
+ <p role="status" id="chatInfo"></p><div id="thread"></div>`);
+ const form=root.querySelector('form'),input=form.querySelector('textarea');
+ let channel='general',parent=null,busy=false,before=null;
+ function reply(m){
+  parent=m?.id??null;
+  $('answer').textContent=m?'Replying to '+m.name+' ':'';
+  if(m){
+   const cancel=document.createElement('button');
+   cancel.type='button';cancel.textContent='Cancel reply';cancel.onclick=()=>reply(null);
+   $('answer').append(cancel);input.focus();
+  }
+ }
+ async function run(action='read',extra={}){
+  if(busy||!root.isConnected)return;
+  busy=true;
+  try{
+   const r=await api('/api/league/chat',{season,channel,action,before,...extra},token);
+   if(!root.isConnected)return;
+   if(action==='send'){input.value='';reply(null)}
+   const key='league-read-'+season+'-';
+   let lastRead={};
+   try{
+    if(!before)localStorage.setItem(key+channel,r.latest[channel]||0);
+    for(const c of ['general','announcements'])lastRead[c]=Number(localStorage.getItem(key+c));
+   }catch{}
+   $('rooms').innerHTML=['general','announcements'].map((c,i)=>
+    `<button data-room="${c}" aria-pressed="${c===channel}">${i?'Announcements':'General'}${r.latest[c]>lastRead[c]?' • New':''}</button>`).join('');
+   form.hidden=!!before||r.archived||(!r.admin&&channel==='announcements');
+   $('chatInfo').textContent=before?'Reading older messages':r.archived?'Archived · read only':form.hidden?'Only the commissioner can post announcements.':'Private to this season · Newest first';
+   const items=r.messages.map(m=>`<article><strong>${m.admin?'★ Commissioner':esc(m.name)+' · Participant'}</strong> · ${leagueTime(m.at)} ${m.pinned?' · Pinned':''}
+    ${m.reply?'<blockquote>'+esc(m.reply)+'</blockquote>':''}<p>${esc(m.body)}</p>
+    <div class="league-tools" data-id="${m.id}">${['👍','😂','🏈'].map(icon=>`<button data-emoji="${icon}" ${r.archived?'disabled':''}>${icon} ${m.reactions[icon]||''}</button>`).join('')}
+    ${!form.hidden?'<button data-do="reply">Reply</button>':''}
+    ${r.admin&&!r.archived?`<button data-do="pin">${m.pinned?'Unpin':'Pin'}</button><button data-do="remove">Remove</button>`:''}</div></article>`).join('');
+   const html=(before?'<button data-do="latest">Latest</button>':'')+(items||'<p>No messages here yet.</p>')+(r.cursor?'<button data-do="older">Older messages</button>':'');
+   if($('thread').innerHTML!==html)$('thread').innerHTML=html;
+   $('thread').onclick=e=>{
+    if(busy)return;
+    const b=e.target.closest('button');
+    if(!b)return;
+    const id=Number(b.parentElement.dataset.id),act=b.dataset.do;
+    if(act==='latest'||act==='older'){before=act==='latest'?null:r.cursor;run();return}
+    if(act==='reply'){reply(r.messages.find(m=>m.id===id));return}
+    if(act==='remove'&&!confirm('Remove this message for everyone?'))return;
+    run(act||'react',{id,emoji:b.dataset.emoji});
+   };
+  }catch(e){if(root.isConnected)$('chatInfo').textContent=e.message}
+  finally{busy=false}
+ }
+ $('rooms').onclick=e=>{
+  const c=e.target.dataset.room;
+  if(!busy&&c&&c!==channel&&(!input.value||confirm('Discard unsent message?'))){
+   channel=c;before=null;reply(null);input.value='';form.hidden=true;$('thread').replaceChildren();run();
+  }
+ };
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  if(busy||form.hidden)return;
+  input.readOnly=true;before=null;
+  await run('send',{body:input.value,id:parent});
+  input.readOnly=false;
+ };
+ run();
+ const timer=setInterval(()=>{
+  if(!root.isConnected)clearInterval(timer);
+  else if(!document.hidden&&!before)run();
+ },15000);
+}
+
+const originalLeagueRender=render;
+render=function(){
+ const y=$('year').value;
+ if(y&&['Research','League chat'].includes(page)){
+  ++requestVersion;++adminVersion;
+  $('nav').innerHTML=mainNavigation();
+  const root=document.createElement('div');
+  $('main').replaceChildren(root);
+  if(page==='Research')research(root,y).catch(e=>root.textContent=e.message);
+  else leagueChat(root,y);
+  return;
+ }
+ originalLeagueRender();
+ if(page!=='Submit entry'||!official||official.season!==y)return;
+ const pool=POOLS[y],picks=official.submitted?official.receipt?.picks:draft(y).picks;
+ const flags=pool.filter(p=>p.status&&Object.values(picks||{}).includes(p.id));
+ const note=document.createElement('section');
+ note.className='panel';
+ note.innerHTML='<button type="button">Research players</button>'+statusNote+
+  (flags.length?'<p role="status">Check availability · '+flags.map(p=>esc(p.name)+badge(p)).join(' · ')+'</p>':'');
+ note.querySelector('button').onclick=()=>go('Research');
+ $('main').prepend(note);
+ for(const el of document.querySelectorAll('select[data-slot]')){
+  const p=pool.find(p=>p.id===el.value);
+  if(!p)continue;
+  el.parentElement.querySelector('strong').insertAdjacentHTML('beforeend',badge(p));
+  const btn=document.createElement('button');
+  btn.type='button';btn.textContent='Weekly scores · '+p.name;
+  btn.onclick=async()=>{
+   try{
+    const list=await study(y);
+    if(btn.isConnected)profile(list.filter(x=>x.id===p.id));
+   }catch(e){btn.textContent=e.message}
+  };
+  const group=document.createElement('div');
+  el.parentElement.before(group);group.append(el.parentElement,btn);
+ }
+};
+
+const previousInfoAdmin=loadAdmin;
+loadAdmin=async function(){
+ await previousInfoAdmin();
+ if(page!=='Commissioner'||!adminKey||!$('statFields')||$('infoPanel'))return;
+ const season=$('year').value,box=document.createElement('section');
+ box.className='panel';box.id='infoPanel';
+ $('adminBody').append(box);
+ box.innerHTML=`<h2>Availability and research</h2>
+ <p>Refresh regular-season scores or latest-week injury reports from nflverse. Unmatched players keep previous data. Verify reports before relying on them. Manual designations take priority.</p>
+ <div class="league-tools"><button data-task="research">Refresh weekly scores</button><button data-task="injuries">Refresh injury reports</button></div>
+ <div class="league-tools"><input type="search" id="infoSearch" placeholder="Team or player"><select id="infoPlayer" aria-label="Player"></select>
+ <select id="infoCode" aria-label="Designation"><option value="auto">Use provider</option><option value="">Clear flag manually</option>${Object.keys(availabilityNames).filter(c=>c!=='UNK').map(c=>'<option>'+c+'</option>').join('')}</select>
+ <button data-task="status">Save availability</button></div><p id="infoCurrent"></p><p id="infoResult" role="status"></p>`;
+ function show(){
+  const p=POOLS[season].find(p=>p.id===$('infoPlayer').value);
+  $('infoCurrent').textContent=p?(p.status||'No flag')+' · '+(p.manual?'Manual':'Provider')+' · Updated '+leagueTime(p.status_at):'No matching player';
+  $('infoCode').value=p?.manual?p.status:'auto';
+ }
+ function fill(){
+  $('infoPlayer').replaceChildren(...POOLS[season].filter(p=>(p.team+' '+p.name).toLowerCase().includes($('infoSearch').value.toLowerCase())).map(p=>new Option(p.team+' · '+p.name+' · '+p.pos,p.id)));
+  show();
+ }
+ $('infoSearch').oninput=fill;$('infoPlayer').onchange=show;fill();
+ box.onclick=async e=>{
+  const action=e.target.dataset.task;
+  if(!action)return;
+  const player=$('infoPlayer').value,code=$('infoCode').value;
+  box.inert=true;$('infoResult').textContent='Updating…';
+  try{
+   const r=await api('/api/admin/player-info',{season,action,player,code:code==='auto'?null:code},adminKey);
+   POOLS[season]=await api('/api/pool/'+season);
+   if(box.isConnected){show();$('infoResult').textContent='Updated '+r.updated+(r.week?' · Week '+r.week:'')+(r.retained!=null?' · Retained '+r.retained:'')}
+  }catch(e){if(box.isConnected)$('infoResult').textContent=e.message}
+  finally{box.inert=false}
+ };
+};
+
+// Refresh labels without changing a participant's draft or submission.
+async function syncAvailability(){
+ const y=$('year').value;
+ if(document.hidden||!y||page!=='Submit entry'||!official||official.season!==y)return;
+ try{
+  const fresh=await api('/api/pool/'+y);
+  if(page!=='Submit entry'||$('year').value!==y)return;
+  const prior=new Map(POOLS[y].map(p=>[p.id,p]));
+  if(fresh.some(p=>p.status!==prior.get(p.id)?.status||p.reference_ppg!==prior.get(p.id)?.reference_ppg)){
+   POOLS[y]=fresh;
+   render();
+  }
+ }catch{
+  const box=document.querySelector('#main details');
+  if(box)box.querySelector('summary').textContent='Availability update failed. Check again before submitting.';
+ }
+}
+window.addEventListener('focus',syncAvailability);
+setInterval(syncAvailability,60000);

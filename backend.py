@@ -17,6 +17,8 @@ class Store:
  CREATE TABLE IF NOT EXISTS participant_draft(token_hash TEXT PRIMARY KEY REFERENCES invite(token_hash), payload TEXT NOT NULL, revision INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS audit(season TEXT REFERENCES season(id), at REAL, event TEXT);
  ''')
+  import league
+  self.db.executescript(league.SCHEMA)
  @contextmanager
  def tx(self):
   self.db.execute('BEGIN IMMEDIATE')
@@ -27,6 +29,8 @@ class Store:
   with self.tx():
    self.db.execute('INSERT INTO season(id,deadline) VALUES (?,?)',(y,deadline)); self.db.executemany('INSERT INTO team VALUES (?,?)',[(y,t) for t in set(teams)]); self.db.executemany('INSERT INTO player VALUES (?,?,?,?,?)',[(y,p['id'],p['name'],p['team'],p['pos']) for p in players])
    self.db.executemany("INSERT INTO player_reference VALUES (?,?,?,?)",[(y,p["id"],p["reference_games"],p.get("reference_ppg")) for p in players if p.get("reference_games") is not None])
+   import league
+   league.seed(self.db,y,players)
    self._initialize_season_rules(y)
  def _initialize_season_rules(self,y):
   pass

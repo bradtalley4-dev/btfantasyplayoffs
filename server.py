@@ -14,6 +14,7 @@ STAGING=os.environ.get('BT_STAGING_SECRET','')
 HTML=(ROOT/('index.html' if DEMO else 'production.html')).read_text()
 if os.environ.get('BT_MODE','staging')!='staging':
  HTML=HTML.replace('/*REHEARSAL_ENABLED*/true','false')
+HTML=HTML.replace('/*LEAGUE_UI*/',(ROOT/'league.js').read_text())
 POOLS=json.JSONDecoder().raw_decode(HTML.split('const POOLS=',1)[1].lstrip())[0] if DEMO else {}
 DB=os.environ.get('BT_DB',str(ROOT/'competition.db'))
 ADMIN=os.environ.get('BT_ADMIN','')
@@ -71,7 +72,7 @@ class Handler(BaseHTTPRequestHandler):
     self.send_response(401); self.send_header('WWW-Authenticate','Basic realm="Private staging"'); self.send_header('Cache-Control','no-store'); self.end_headers(); return
   if not post and self.path=='/':
    b=HTML.encode(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b); return
-  if (post or self.path.startswith('/api/admin/') or self.path in ('/api/me','/api/draft')) and not LIMITER.allow(self.client_address[0]):
+  if self.path!='/api/league/chat' and (post or self.path.startswith('/api/admin/') or self.path in ('/api/me','/api/draft')) and not LIMITER.allow(self.client_address[0]):
    self.reply(429,{'error':'Too many requests; retry later'}); return
   audit_request=post and self.path=='/api/admin/postseason-audit'
   rehearsal_request=post and self.path=='/api/admin/rehearsal'
@@ -87,7 +88,29 @@ class Handler(BaseHTTPRequestHandler):
     d=json.loads(self.rfile.read(n));
     if not isinstance(d,dict): raise ValueError('Invalid body')
    else: d={}
-   if rehearsal_request:
+   if self.path=='/api/league/chat' and post:
+    import league
+    if not LIMITER.allow(('chat',digest(token))):
+     self.reply(429,{'error':'Too many requests. Retry later.'}); return
+    self.reply(200,league.chat(s,d['season'],token,bool(ADMIN and hmac.compare_digest(token,ADMIN)),d))
+   elif (m:=re.fullmatch(r'/api/research/(\d{4})',self.path)) and not post:
+    import league
+    self.reply(200,{'players':league.summaries(s,m[1],True)})
+   elif self.path=='/api/admin/player-info' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    import league
+    y=d['season']
+    if d['action']=='status':
+     league.set_status(s,y,d['player'],d['code'])
+     self.reply(200,{'updated':1})
+    else:
+     if not DIAGNOSTIC_LOCK.acquire(blocking=False): raise ValueError('Another refresh is running')
+     try:
+      try: result=league.refresh(s,y,d['action'])
+      except OSError: raise ValueError('Source unavailable. Existing information retained.') from None
+      self.reply(200,result)
+     finally: DIAGNOSTIC_LOCK.release()
+   elif rehearsal_request:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     if os.environ.get('BT_MODE','staging')!='staging': raise PermissionError('Staging only')
     from rehearsal import Recorder
@@ -485,6 +508,11 @@ if __name__=='__main__':
  if os.environ.get('BT_OFFSITE_BUCKET'):
   from offsite_backup import start as start_offsite
   start_offsite(DB)
+ if os.environ.get('BT_INJURY_SEASON'):
+  from league import injury_loop
+  injury_year=os.environ['BT_INJURY_SEASON']
+  if not re.fullmatch(r'20[0-9]{2}',injury_year): raise SystemExit('Invalid injury season')
+  threading.Thread(target=injury_loop,args=(DB,injury_year,DIAGNOSTIC_LOCK),daemon=True).start()
  if os.environ.get('BT_AUTO_STATS_SEASON'):
   from active_updates import loop
   y=os.environ['BT_AUTO_STATS_SEASON']; interval=int(os.environ.get('BT_AUTO_STATS_INTERVAL','900'))

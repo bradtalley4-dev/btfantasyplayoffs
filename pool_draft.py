@@ -3,11 +3,12 @@ Requires commissioner review; never modifies the database.
 """
 import argparse,csv,json
 from identity import canonical
+from league import PRACTICE
 from backend import AFC,OFF,DEF
 from lifecycle import NFC
 POSITIONS={p:p for p in (*OFF,*DEF)}
 POSITIONS.update({p:'RB' for p in ('HB','FB')})
-POSITIONS.update({p:'DL' for p in ('DE','DT','NT')})
+POSITIONS.update({p:'DL' for p in ('DE','DT','NT','EDGE')})
 POSITIONS.update({p:'LB' for p in ('OLB','MLB','ILB')})
 POSITIONS.update({p:'DB' for p in ('CB','FS','SS','S','SAF')})
 EXCLUDED={'K','P','LS','OL','OT','OG','C','G','T','OL','RT','LT','RG','LG'}
@@ -151,7 +152,7 @@ class DraftApproval:
             d=copy.deepcopy(result)
             d['excluded_players']=[]
             for p in list(d['players']):
-                if p.get('status') in ('RET','DEV'):
+                if p.get('status') in PRACTICE | {'RET','RETIRED','CUT','REL','RELEASED','WAIVED','UFA','FA'}:
                     d['players'].remove(p)
                     d['excluded_players'].append(dict(p, exclusion_reason='Default roster status '+p['status']))
             self.review_token=None
@@ -209,7 +210,7 @@ class DraftApproval:
                 raise ValueError('Draft expired or replaced; generate a new preview')
             d=copy.deepcopy(self.pending[2])
             excluded=d.get('excluded_players',[])
-            if not isinstance(ids,list) or any(not isinstance(i,str) for i in ids) or not set(ids)<={p['id'] for p in excluded if p.get('status')!='RET'}:
+            if not isinstance(ids,list) or any(not isinstance(i,str) for i in ids) or not set(ids)<={p['id'] for p in excluded if p.get('status') not in {'RET','RETIRED'}}:
                 raise ValueError('Invalid restoration; retired players cannot be restored')
             d['players'].extend({k:v for k,v in p.items() if k!='exclusion_reason'} for p in excluded if p['id'] in ids)
             d['players'].sort(key=lambda p:(p['team'],p['pos'],p['name'],p['id']))

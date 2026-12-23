@@ -1,0 +1,235 @@
+"""Season-scoped participant features. No writes to entries or scoring tables."""
+import csv
+import json
+import tempfile
+import time
+from decimal import Decimal
+from pathlib import Path
+
+from backend import digest
+from identity import canonical
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS league_player(
+ season TEXT, player TEXT, roster TEXT, report TEXT, override TEXT,
+ updated REAL, override_at REAL, report_week INTEGER, weekly TEXT, imported REAL,
+ PRIMARY KEY(season,player), FOREIGN KEY(season,player) REFERENCES player(season,id));
+CREATE TABLE IF NOT EXISTS league_message(
+ id INTEGER PRIMARY KEY, season TEXT REFERENCES season(id), channel TEXT, author TEXT,
+ commissioner INTEGER, body TEXT, sent REAL, parent INTEGER, pinned INTEGER DEFAULT 0);
+CREATE INDEX IF NOT EXISTS league_room ON league_message(season,channel,id);
+CREATE TABLE IF NOT EXISTS league_reaction(
+ message INTEGER REFERENCES league_message(id), actor TEXT, emoji TEXT,
+ PRIMARY KEY(message,actor));
+"""
+CODES = ('IR','SUS','PUP','NFI','OUT','DOUB','QUES')
+DESIGNATIONS = {'RES':'IR','INJURED RESERVE':'IR','SUSPENDED':'SUS',
+                'QUESTIONABLE':'QUES','DOUBTFUL':'DOUB','NON-FOOTBALL INJURY':'NFI',
+                'PHYSICALLY UNABLE TO PERFORM':'PUP','ACTIVE':'','ACT':'','INA':'',
+                'INACTIVE':'','HEALTHY':'','':''}
+PRACTICE = {'DEV','PS','PRA','PRACTICE SQUAD','PRACTICE_SQUAD','PSQ','PS-INJ'}
+
+
+def designation(value):
+    key=(value or '').strip().upper()
+    return key if key in CODES else DESIGNATIONS.get(key,'UNK')
+
+
+def seed(db,season,players):
+    now=time.time()
+    db.executemany('INSERT INTO league_player(season,player,roster,updated,weekly,imported) VALUES (?,?,?,?,?,?)',
+        [(season,p['id'],designation(p.get('status')),now if p.get('status') else None,
+          json.dumps(p.get('weekly',[])),now if 'weekly' in p else None) for p in players])
+
+
+def summaries(store, season, detail=False):
+    rules=store.rules(season)
+    result={}
+    for pid,pos,roster,report,override,updated,week,raw,at in store.db.execute("""
+        SELECT p.id,p.pos,l.roster,l.report,l.override,CASE WHEN l.override IS NULL THEN l.updated ELSE l.override_at END,l.report_week,l.weekly,l.imported
+        FROM player p JOIN league_player l ON p.season=l.season AND p.id=l.player WHERE p.season=?""",(season,)):
+        status=override if override is not None else (roster if roster in ('IR','PUP','NFI','SUS') else report or roster or '')
+        item=dict(status=status,manual=override is not None,report_week=week,status_at=updated,research_at=at)
+        result[pid]=item
+        if at is None:
+            continue
+        weekly=json.loads(raw)
+        scores=[]
+        for row in weekly:
+            points=sum((Decimal(v)*Decimal(str(rules[pos][k])) for k,v in row['values'].items()),Decimal(0))
+            row['points']=float(points) if row['values'] else None
+            if row['points'] is not None:
+                scores.append(points)
+        item.update(partial=any(w['missing'] for w in weekly),reference_games=len(scores),reference_ppg=float(sum(scores)/len(scores)) if scores else None)
+        if detail:
+            item['weekly']=weekly
+    return result
+
+
+def set_status(store,season,pid,code):
+    if code is not None and code not in ('',*CODES):
+        raise ValueError('Invalid availability designation')
+    with store.tx():
+        if store.archived(season) or not store.db.execute(
+                'SELECT 1 FROM player WHERE season=? AND id=?',(season,pid)).fetchone():
+            raise ValueError('Select an active season player')
+        now=time.time()
+        store.db.execute("""INSERT INTO league_player(season,player,override,override_at) VALUES(?,?,?,?)
+            ON CONFLICT(season,player) DO UPDATE SET override=excluded.override,override_at=excluded.override_at""",
+            (season,pid,code,now))
+        store.db.execute('INSERT INTO audit VALUES(?,?,?)',(season,now,json.dumps(
+            dict(event='Availability override',player=pid,status=code))))
+
+
+def refresh(store,season,kind,provider=None,*,automatic=False):
+    from pool_stats import enrich
+    from updates import HTTPSProvider
+    if not season.isascii() or not season.isdigit() or len(season)!=4 or store.archived(season):
+        raise ValueError('Invalid active season')
+    if automatic:
+        store.check_invitation_open(season)
+    players=store.pool(season)
+    pool={p['id']:p for p in players}
+    base='https://github.com/nflverse/nflverse-data/releases/download/'
+    with tempfile.TemporaryDirectory() as tmp:
+        path=Path(tmp)/'data.csv'
+        if kind=='research':
+            (provider or HTTPSProvider(base+f'stats_player/stats_player_week_{season}.csv')).fetch(path)
+            enrich(dict(season=season,week=18,players=players),path)
+            updates={p['id']:json.dumps(p['weekly']) for p in players if p['weekly']}
+        elif kind=='injuries':
+            (provider or HTTPSProvider(base+f'injuries/injuries_{season}.csv')).fetch(path)
+            with path.open(encoding='utf-8-sig',newline='') as stream:
+                rows=[r for r in csv.DictReader(stream) if r['season']==season]
+            week=max((int(r['week']) for r in rows),default=None)
+            updates={}
+            for row in rows:
+                pid=row['gsis_id']
+                if pid not in pool or int(row['week'])!=week or canonical(row['team'])!=canonical(pool[pid]['team']):
+                    continue
+                code=designation(row['report_status'])
+                if code=='UNK' or (pid in updates and updates[pid]!=code):
+                    raise ValueError('Unknown or conflicting injury reports. Review the source.')
+                updates[pid]=code
+        else:
+            raise ValueError('Invalid refresh')
+    if not updates:
+        raise ValueError('No matching records. Existing information retained.')
+    now=time.time()
+    with store.tx():
+        if store.archived(season):
+            raise ValueError('Archived season')
+        if automatic:
+            store.check_invitation_open(season)
+        for pid,value in updates.items():
+            if kind=='research':
+                store.db.execute("""INSERT INTO league_player(season,player,weekly,imported) VALUES(?,?,?,?)
+                    ON CONFLICT(season,player) DO UPDATE SET weekly=excluded.weekly,imported=excluded.imported""",
+                    (season,pid,value,now))
+            else:
+                store.db.execute("""INSERT INTO league_player(season,player,report,updated,report_week) VALUES(?,?,?,?,?)
+                    ON CONFLICT(season,player) DO UPDATE SET report=excluded.report,updated=excluded.updated,report_week=excluded.report_week""",
+                    (season,pid,value,now,week))
+    return dict(updated=len(updates),retained=len(players)-len(updates),week=week if kind=='injuries' else None)
+
+
+def chat(store,season,token,admin,data):
+    channel=data.get('channel','general')
+    action=data.get('action','read')
+    db=store.db
+    with store.tx() if action!='read' else db:
+        if action=='read':
+            db.execute('BEGIN')
+        if not admin:
+            row=db.execute('SELECT name FROM invite WHERE season=? AND token_hash=?',
+                           (season,digest(token))).fetchone()
+            if not token or not row:
+                raise PermissionError('Open the private invitation for this season.')
+        author='Commissioner' if admin else row[0]
+        if channel not in ('general','announcements'):
+            raise ValueError('Unknown room')
+        store.state(season)
+        archived=store.archived(season)
+        if archived and action!='read':
+            raise ValueError('Archived chat is read-only')
+        room=(season,channel)
+        mid=data.get('id')
+        if action in ('pin','remove','react') or (action=='send' and mid is not None):
+            if type(mid)!=int or not 0<mid<2**63 or not db.execute(
+                    'SELECT 1 FROM league_message WHERE season=? AND channel=? AND id=? AND body IS NOT NULL',
+                    (*room,mid)).fetchone():
+                raise ValueError('Message unavailable')
+        if action=='send':
+            if not admin and channel=='announcements':
+                raise PermissionError('Only the commissioner may post announcements')
+            body=data.get('body')
+            if not isinstance(body,str) or not body.strip() or len(body)>1500:
+                raise ValueError('Enter 1–1500 characters')
+            db.execute('INSERT INTO league_message(season,channel,author,commissioner,body,sent,parent) VALUES(?,?,?,?,?,?,?)',
+                       (*room,author,int(admin),body.strip(),time.time(),mid))
+        elif action in ('remove','pin'):
+            if not admin:
+                raise PermissionError('Commissioner required')
+            if action=='remove':
+                db.execute('UPDATE league_message SET body=NULL,pinned=0 WHERE id=?',(mid,))
+                db.execute('DELETE FROM league_reaction WHERE message=?',(mid,))
+            else:
+                if db.execute('SELECT count(*) FROM league_message WHERE season=? AND channel=? AND pinned=1 AND id<>?',
+                              (*room,mid)).fetchone()[0]>=10:
+                    raise ValueError('Unpin a message first. Each room can have ten pins.')
+                db.execute('UPDATE league_message SET pinned=1-pinned WHERE id=?',(mid,))
+            db.execute('INSERT INTO audit VALUES(?,?,?)',(season,time.time(),json.dumps(dict(event=action,message=mid))))
+        elif action=='react':
+            emoji=data.get('emoji')
+            if emoji not in ('👍','😂','🏈'):
+                raise ValueError('Unknown reaction')
+            actor='admin' if admin else digest(season+'|'+author.casefold())
+            if not db.execute('DELETE FROM league_reaction WHERE message=? AND actor=? AND emoji=?',
+                              (mid,actor,emoji)).rowcount:
+                db.execute('INSERT OR REPLACE INTO league_reaction VALUES(?,?,?)',(mid,actor,emoji))
+        elif action!='read':
+            raise ValueError('Invalid chat action')
+        latest=dict(db.execute('SELECT channel,max(id) FROM league_message WHERE season=? AND body IS NOT NULL GROUP BY channel',(season,)))
+        before=data.get('before')
+        if before is not None and (type(before)!=int or not 0<before<2**63):
+            raise ValueError('Invalid cursor')
+        # Page through ordinary posts independently of the pinned section.
+        messages=[]
+        for i,name,role,text,at,pin,parent in db.execute("""SELECT m.id,m.author,m.commissioner,m.body,m.sent,m.pinned,p.body
+            FROM league_message m LEFT JOIN league_message p ON m.parent=p.id
+            WHERE m.season=? AND m.channel=? AND m.body IS NOT NULL AND
+            ((m.pinned=0 AND m.id<?) OR (m.pinned=1 AND ? IS NULL))
+            ORDER BY m.pinned DESC,m.id DESC LIMIT 71""",(*room,before or 2**63-1,before)):
+            counts=dict(db.execute('SELECT emoji,count(*) FROM league_reaction WHERE message=? GROUP BY emoji',(i,)))
+            messages.append(dict(id=i,name=name,admin=bool(role),body=text,at=at,pinned=bool(pin),
+                                 reply=parent[:110] if parent else None,reactions=counts))
+        pinned=[m for m in messages if m['pinned']]
+        posts=[m for m in messages if not m['pinned']]
+        return dict(messages=pinned+posts[:60],cursor=posts[59]['id'] if len(posts)>60 else None,
+                    latest=latest,admin=admin,archived=archived)
+
+
+def injury_loop(path,season,lock):
+    """Optional hourly check. Never opens, closes or submits entries."""
+    import logging
+    from lifecycle import LifecycleStore
+    while True:
+        if lock.acquire(blocking=False):
+            try:
+                store=LifecycleStore(path)
+                try:
+                    if store.archived(season):
+                        return
+                    if any(r['season']==season for r in store.catalog()):
+                        try:
+                            store.check_invitation_open(season)
+                        except ValueError:
+                            return
+                        refresh(store,season,'injuries',automatic=True)
+                finally:
+                    store.db.close()
+            except Exception as exc:
+                logging.warning('Injury check failed (%s). Previous data retained.',type(exc).__name__)
+            finally:
+                lock.release()
+        time.sleep(3600)

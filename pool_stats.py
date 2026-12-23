@@ -6,6 +6,8 @@ from pool_draft import rows
 
 def enrich(draft, path):
     players={p['id']:p for p in draft['players']}
+    for p in players.values():
+        p['weekly']=[]
     totals={}; seen=set(); rules=new_season_rules(draft['season'])
     for r in rows(path, {'season','season_type','week','player_id','game_id'}|set(BASE)):
         if r['season']!=draft['season'] or r['season_type']!='REG' or r['player_id'] not in players or int(r['week'])>draft['week']: continue
@@ -19,6 +21,11 @@ def enrich(draft, path):
             else: values.pop(RECOVERY,None)
         except InvalidOperation as e: raise ValueError('Invalid regular-season statistic') from e
         if not all(v.is_finite() for v in values.values()): raise ValueError('Nonfinite regular-season statistic')
+        week=int(r['week'])
+        if not 1<=week<=18 or any(v['week']==week for v in players[i]['weekly']):
+            raise ValueError('Invalid or duplicate regular-season player week')
+        players[i]['weekly'].append(dict(week=week,team=r.get('team'),opponent=r.get('opponent_team'),
+            missing=sorted(set(BASE)-values.keys()),values={k:str(v) for k,v in values.items()}))
         if not values: continue
         points=sum(v*Decimal(str(rules[players[i]['pos']][k])) for k,v in values.items())
         total,count=totals.get(i,(Decimal(0),0)); totals[i]=(total+points,count+1)
