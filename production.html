@@ -287,7 +287,7 @@ const box=document.createElement('div');box.id='gamePublicationPanel';box.classN
 const y=$('year').value, out=$('pubReport'), select=$('pubGame'), submit=$('pubSubmit');let plan=null;
 const reset=()=>{plan=null;submit.disabled=true;$('pubCoverage').checked=false;$('pubReason').value='';};select.onchange=()=>{reset();out.textContent='Review the selected game.'};
 try{const games=await api('/api/scoreboard/'+y);for(const g of games.filter(g=>g.status==='final')){const o=document.createElement('option');o.value=g.game;o.textContent=g.game;select.append(o)}if(!select.options.length)out.textContent='No final games available.'}catch(e){out.textContent=e.message}
-$('pubPreview').onclick=async()=>{reset();const game=select.value;if(!game)return;try{const d=await api('/api/admin/game-publication-preview',{season:y,game},adminKey);if(select.value!==game||$('year').value!==y)return;plan={...d,game};out.textContent=`Reviewed records: ${d.records}\nBlocked: ${d.blocked.join(', ')||'None'}\nAbsent players (${d.selected_absent_count??0} selected): ${d.absent_details?.map(p=>`${p.name} (${p.team}, ${p.position}) — ${p.entries_affected} entries${p.previously_published?'; prior score retained':''}`).join('\n')||'None'}\nIndependent coverage not verified by system.`;submit.disabled=!d.ready}catch(e){out.textContent=e.message}};
+$('pubPreview').onclick=async()=>{reset();const game=select.value;if(!game)return;try{const d=await api('/api/admin/game-publication-preview',{season:y,game},adminKey);if(select.value!==game||$('year').value!==y)return;plan={...d,game};out.textContent=`Reviewed records: ${d.records}\nOutstanding coverage warnings: ${d.warnings.length} (see Statistics review)\nBlocked: ${d.blocked.join(', ')||'None'}\nAbsent players (${d.selected_absent_count??0} selected): ${d.absent_details?.map(p=>`${p.name} (${p.team}, ${p.position}) — ${p.entries_affected} entries${p.previously_published?'; prior score retained':''}`).join('\n')||'None'}\nIndependent coverage not verified by system.`;submit.disabled=!d.ready}catch(e){out.textContent=e.message}};
 submit.onclick=async()=>{if(!plan||plan.game!==select.value||$('year').value!==y||!$('pubCoverage').checked||!$('pubReason').value.trim()){out.textContent='Review coverage and enter a reason before publishing.';return}if(!confirm('Publish official scores for '+plan.game+'?'))return;submit.disabled=true;try{const d=await api('/api/admin/game-publication',{season:y,game:plan.game,token:plan.token,confirmed:true,coverage_reviewed:true,reason:$('pubReason').value},adminKey);out.textContent=`Published ${d.records} records; ${d.changed} changed.`}catch(e){out.textContent=e.message+' — review again before retrying.'}finally{reset()}};
 };
 const identityPoolRenderBase=renderPoolDraft;
@@ -345,22 +345,55 @@ async function loadReview(change={}) {
   let limit=20;
   const draw=()=>{
    list.replaceChildren();
-   const rows=data.items.filter(i=>(filter.value==='active'?i.override:i.attention)&&
+   const term=search.value.trim().toLowerCase();
+   if(filter.value==='pending'){
+    for(const alert of data.warnings){
+     const heading=[alert.priority,alert.game,alert.kind,alert.category&&statLabel(alert.category),alert.team,alert.name,alert.id].filter(Boolean).join(' · ');
+     if(!heading.toLowerCase().includes(term))continue;
+     const card=document.createElement('article');
+     const label=document.createElement('strong');
+     label.textContent=heading;
+     card.append(label);
+     const details=document.createElement('small');
+     details.textContent=alert.stats?Object.entries(alert.stats).map(([k,v])=>statLabel(k)+' '+v).join(' · ')+'. Check identity and refresh the game.':
+      'Check independent evidence before publication. Missing values remain unknown.';
+     card.append(details);
+     if(alert.category&&data.items.some(i=>i.game===alert.game&&i.category===alert.category&&i.grouped)){
+      const review=document.createElement('button');
+      review.textContent='Review affected players';
+      review.onclick=()=>{filter.value='grouped';search.value=alert.game+' '+statLabel(alert.category);draw()};
+      card.append(review);
+     }
+     const ack=document.createElement('button');
+     ack.textContent='Record coverage review';
+     ack.onclick=async()=>{
+      const reason=prompt('How did you verify coverage? This records your review without changing scores or resolving player corrections.');
+      if(reason?.trim())await loadReview({action:'coverage',alert,confirmed:true,reason});
+     };
+     card.append(ack);
+     list.append(card);
+    }
+   }
+   const rows=data.items.filter(i=>(filter.value==='active'?i.override:filter.value==='grouped'?i.grouped:i.attention&&!i.grouped)&&
     (filter.value!=='td'||['def_tds','special_teams_tds'].includes(i.category))&&
     [i.name,i.game,statLabel(i.category)].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()));
-   rows.sort((a,b)=>Number(!!Object.keys(b.signals).length)-Number(!!Object.keys(a.signals).length));
-   if(!rows.length)list.textContent='No matching records.';
+
+   if(!rows.length&&!list.childElementCount)list.textContent='No matching records.';
    for(const i of rows.slice(0,limit)){
     const card=document.createElement('article'), td=['def_tds','special_teams_tds'].includes(i.category);
     const notes=Object.entries({...i.signals,...i.dispute}).map(([k,v])=>statLabel(k)+' '+v);
+    if(i.related_touchdown)notes.unshift('Possible overlap with '+statLabel(i.related_touchdown)+'. Verify both totals before counting separate plays.');
+    if(i.missing_positive)notes.unshift('Live value missing · independent source reports '+i.observed);
+    if(i.impact)notes.push('Live minus independent points · standard '+fmt(i.impact.base)+' · Power '+fmt(i.impact.power)+' · prediction bonuses '+fmt(i.impact.bonus)+' / '+fmt(i.impact.power_bonus));
     const current=i.override;
     if(current?.source==='legacy:unknown')notes.unshift('Protected pre-upgrade value · original source unknown');
     if(current?.reason)notes.push('Approval reason: '+current.reason);
-    card.innerHTML=`<strong>${esc(i.name)} · ${esc(statLabel(i.category))}</strong>
+    card.innerHTML=`<strong>${i.attention?esc(i.priority)+" · ":""}${esc(i.name)} · ${esc(statLabel(i.category))}</strong>
      <small>${esc(i.game)} · Published: ${esc(i.official??'—')} · Review: ${esc(i.observed??'unavailable')}${i.observation_source==='retained'?' (previous value)':''} · Import: ${esc(i.provider??'—')}</small>
      <small>${esc(notes.join(' · ')||(!current?'Missing or retained statistic':''))}</small>
      ${current?`<small>Original: ${esc(current.original??'unknown')} → ${esc(current.value)} · ${esc(current.source)} · ${esc(new Date(current.at*1000).toLocaleString())}</small>`:''}
      <div><input type="number" required step="${td?'1':'any'}" aria-label="Corrected total" placeholder="Total">
+     ${i.dispute&&!td?`<button data-action="live">Use live (${esc(i.dispute.live)})</button><button data-action="supplement">Use independent (${esc(i.dispute.supplement)})</button>`:''}
      <button data-action="confirm">${current&&i.attention?'Confirm total':current?'Edit':'Confirm'}</button>
      ${current?'<button data-action="remove">Remove override</button>':td?'<button data-action="dismiss">Dismiss (0)</button>':''}</div>`;
     const input=card.querySelector('input');
@@ -368,6 +401,7 @@ async function loadReview(change={}) {
     for(const button of card.querySelectorAll('button'))button.onclick=async()=>{
      const action=button.dataset.action;
      if(action==='confirm'&&!input.reportValidity())return;
+     if(i.related_touchdown&&action==='confirm'&&input.valueAsNumber>0&&!confirm('Also reported under '+statLabel(i.related_touchdown)+'. Have you checked for double counting?'))return;
      let withdrawal=false;
      if(action==='remove'){
       const m=i.removal;
@@ -380,7 +414,7 @@ Power Player change ${m.power}.${m.super_bowl?' Correct predictions also change 
       if(withdrawal&&!confirm('No verified replacement is available. Withdraw this statistic from official scoring and send it back for review?'))return;
      }else if(!confirm(i.published?'Apply this verified total to official standings?':'Save for review only? Publication is a separate step.'))return;
      button.disabled=true;
-     await loadReview({action,item:i,value:input.valueAsNumber,confirmed:true,confirm_withdrawal:withdrawal});
+     await loadReview({action,item:i,value:input.valueAsNumber,confirmed:true,checked_overlap:!!i.related_touchdown,confirm_withdrawal:withdrawal});
      button.disabled=false;
      if($('statSave')){$('statSave').disabled=true;statLoadedKey=null}
     };
@@ -402,20 +436,20 @@ loadAdmin=async function(){
  $('adminBody').insertAdjacentHTML('afterbegin',`<div id="statReview" class="panel">
  <h2>Statistics review</h2><strong role="status"></strong>
  <p>Enter the verified total once. Multiple reports can describe the same play. Use Stat correction to add a missed event. Missing and retained values require verification.</p>
- <select aria-label="Review filter"><option value="pending">Outstanding</option><option value="td">Touchdowns</option><option value="active">Active overrides</option></select>
+ <select aria-label="Review filter"><option value="pending">Outstanding</option><option value="grouped">Grouped player checks</option><option value="td">Touchdowns</option><option value="active">Active overrides</option></select>
  <input type="search" placeholder="Player, game or statistic" aria-label="Search reviews">
  <button onclick="loadReview()">Reload</button><section></section></div>`);
  await loadReview();
 };
 
-function showPostseasonAudit(box,r){
+function showPostseasonAudit(box,r,job){
  const c=r.comparison, fetched=r.games.filter(g=>g.result==='Fetched').length;
  const sections=(title,headers,rows,open=false)=>`<details ${open?'open':''}><summary>${esc(title)} (${rows.length})</summary>${rows.length?table(headers,rows.map(row=>row.map(esc))):'<p>No records.</p>'}</details>`;
  const signals=r.events.map(e=>[e.game,e.team+' · '+e.player,statLabel(e.category),
    Object.entries(e.signals).map(([k,v])=>statLabel(k)+' '+v).join(', '),e.overlap?'Possible overlap':'—']);
  box.innerHTML=`<h3>${esc(r.season)} postseason · ${fetched}/13 games with records · ${r.records} player records</h3>
  <p>Touchdown reports are grouped by player, game and category. Verify each play independently. Missing fields may be inapplicable.</p>
- ${sections('Games',['ID','Away @ home','Status','Records','Result'],r.games.map(g=>[g.id,g.teams.join(' @ '),g.status,g.records,g.result]),fetched!==13)}
+ ${sections('Games',['ID','Away @ home','Status','Records','Result','Unavailable categories'],r.games.map(g=>[g.id,g.teams.join(' @ '),g.status,g.records,g.result,(g.missing_categories||[]).map(k=>statLabel(k)).join(', ')||'—']),fetched!==13)}
  ${sections('Recoveries and touchdown candidates',['Game','Player','Category','Reports','Review'],signals,!c)}
  ${sections('Field coverage',['Field','Missing','Zero','Nonzero'],Object.entries(r.coverage).map(([k,v])=>[statLabel(k),v.missing,v.zero,v.nonzero]))}
  <h3>Independent comparison · nflverse</h3>`;
@@ -431,13 +465,35 @@ function showPostseasonAudit(box,r){
   ${sections('Scoring differences',['Game','Player','Match','Statistic','Provider','Reference','Base','Power','Bonus','Power bonus'],
    measured.sort((a,b)=>Math.abs(b.impact.power)-Math.abs(a.impact.power)).map(d=>[d.game,d.player,d.method,statLabel(d.category),d.provider,d.reference,...points(d.impact)]),!!measured.length)}
   ${sections('Touchdowns to verify',['Game','Player','Match','Category','Provider','Reference','Review','Base per TD','Power per TD','Bonus per TD','Power bonus per TD'],
-   c.touchdowns.map(d=>[d.game,d.player,d.method,statLabel(d.category),describe(d.reports),d.reference||'—',d.overlap?'Possible overlap':'Verify',...(d.per_touchdown?points(d.per_touchdown):Array(4).fill('—'))]),!!c.touchdowns.length)}
+   c.touchdowns.map(d=>[d.game,d.player,d.method,statLabel(d.category),describe(d.reports),d.reference||'—',d.overlap||c.touchdowns.some(t=>t.game===d.game&&t.provider_id===d.provider_id&&t.category!==d.category)?'Possible overlap':'Verify',...(d.per_touchdown?points(d.per_touchdown):Array(4).fill('—'))]),!!c.touchdowns.length)}
   ${sections('Differences without estimates',['Game','Player','Match','Statistic','Provider','Reference'],c.differences.filter(d=>!d.impact).map(d=>[d.game,d.player,d.method,statLabel(d.category),d.provider||'—',d.reference||'—']))}
   ${sections('Unmatched provider records',['Game','Team','Player','ID','Reason'],c.unresolved.map(d=>[d.game_id,d.team,d.player,d.player_id,d.reason]))}
   ${sections('Unmatched nflverse records',['Game','Team','Player','ID'],c.missing_players.map(d=>[d.game,d.team,d.player,d.reference_id]))}
   ${sections('Historical identity suggestions',['Game','Team','Provider','Reference','Provider ID','Reference ID'],c.matches.filter(d=>d.method==='historical').map(d=>[d.game,d.team,d.player,d.reference_name,d.provider_id,d.reference_id]))}
   ${sections('Reference recoveries and touchdowns',['Game','Player','Category','Total','Matched'],c.events.map(e=>[e.game,e.player,statLabel(e.category),e.value,e.matched?'Yes':'No']))}
   ${sections('Matched field comparison',['Statistic','Equal','Different','Provider missing only','Reference missing only','Both missing'],Object.entries(c.categories).map(([k,v])=>[statLabel(k),v.equal||0,v.different||0,v.provider_missing||0,v.reference_missing||0,v.both_missing||0]))}`);
+ }
+ if(c?.aliases?.length){
+  const aliases=document.createElement('details');
+  const summary=document.createElement('summary');
+  summary.textContent='Low priority · Possible player aliases ('+c.aliases.length+')';
+  aliases.append(summary);
+  for(const pair of c.aliases){
+   const line=document.createElement('p'),button=document.createElement('button');
+   const label=pair.provider_name+' ('+pair.provider_id+') ↔ '+pair.reference_name+' ('+pair.reference_id+') · '+pair.team+' · '+pair.games.join(', ');
+   line.textContent=label+' ';
+   button.textContent='Approve identity';
+   button.onclick=async()=>{
+    if(!confirm('Independently verify both IDs. Save this permanent identity for future provider imports across seasons?\n'+label))return;
+    button.disabled=true;
+    try{
+     await api('/api/admin/audit-alias',{job,alias:pair,confirmed:true},adminKey);
+     button.textContent='Approved · rerun audit';
+    }catch(e){button.textContent=e.message;button.disabled=false}
+   };
+   line.append(button);aliases.append(line);
+  }
+  box.prepend(aliases);
  }
  const save=document.createElement('button');
  save.textContent='Download audit JSON';
@@ -458,7 +514,7 @@ loadAdmin=async function(){
  panel.className='panel';
  panel.id='auditPanel';
  panel.innerHTML=`<h2>Postseason audit</h2>
- <p>Read-only BALLDONTLIE and nflverse check. Allow several minutes. The latest report stays in memory until another run or server restart. Standings and the review queue stay unchanged.</p>
+ <p>Read-only BALLDONTLIE and nflverse check. Allow several minutes. Separate identity approvals save permanent player mappings. The latest report stays in memory until another run or server restart. Standings and the review queue stay unchanged.</p>
  <label>Season <select>${Array.from({length:year-2020},(_,i)=>`<option ${i===1?'selected':''}>${year-i}</option>`).join('')}</select></label>
  <button>Run audit</button> <button hidden>Cancel audit</button> <button>Check status</button>
  <p role="status"></p><div></div>`;
@@ -482,7 +538,7 @@ loadAdmin=async function(){
    cancel.hidden=!busy;
    message.textContent=job?[p.season,job.state,busy?p.phase:'',busy&&p.total?p.completed+'/'+p.total:'',job.error].filter(Boolean).join(' · '):'Ready';
    box.replaceChildren();
-   if(job?.result)showPostseasonAudit(box,job.result);
+   if(job?.result)showPostseasonAudit(box,job.result,job.id);
    if(busy)timer=setTimeout(()=>update('status'),5000);
   }catch(e){message.textContent=e.message;run.disabled=false}
   finally{check.disabled=cancel.disabled=false}

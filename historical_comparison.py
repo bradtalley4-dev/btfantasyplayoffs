@@ -147,7 +147,9 @@ def compare_reference(rows, games, ref, identities):
             value = number(record.get(k))
             if value:
                 events.append(dict(game=key[0], player=name, category=k, value=str(value), matched=key in seen))
-    return dict(records=len(ref), games=len(pairs), matched=len(seen), unresolved=unresolved,
+    from reliability import alias_suggestions
+    aliases = alias_suggestions(unresolved,missing,mapping,identities)
+    return dict(aliases=aliases,records=len(ref), games=len(pairs), matched=len(seen), unresolved=unresolved,
                 unmatched_reference=sorted(set(ref)-seen), categories=counts, matches=matches,
                 methods=Counter(m['method'] for m in matches), missing_players=missing,
                 differences=differences, events=events, touchdowns=checks)

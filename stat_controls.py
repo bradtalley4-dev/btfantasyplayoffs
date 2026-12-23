@@ -159,17 +159,29 @@ def recovery(row):
     return own + opp if own is not None and opp is not None else None
 
 
+def missing_observations(snapshot):
+    return {k for k,v in snapshot.get('values',{}).items()
+            if snapshot['sources'][k]=='supplement' and v is not None and float(v)
+            and k not in TOUCHDOWNS and k not in snapshot['disputes']}
+
+
 def import_values(db, key, values):
     """Only import known observations. Preserve published values while review is pending."""
     previous = read_row(db, key)
     active = overrides(db, key)
     write_row(db, key, values, True)
     result = dict(previous)
+    from reconciliation_store import ReviewStore
+    review = ReviewStore.__new__(ReviewStore)
+    review.db = db
+    snapshot = review.get(*key,raw=True) or {}
+    blocked = set(snapshot.get('disputes',{})) | set(snapshot.get('candidates',{}))
+    blocked.update(missing_observations(snapshot))
     for k, v in values.items():
         if k in active:
             if active[k]['applied']:
                 result[k] = active[k]['value']
-        elif v is not None and not (k in TOUCHDOWNS and v):
+        elif k not in blocked and v is not None and not (k in TOUCHDOWNS and v):
             result[k] = v
     return result
 
@@ -177,6 +189,7 @@ def import_values(db, key, values):
 def items(store, season):
     from reconciliation_store import ReviewStore
     from provisional import player_preview
+    from reliability import annotate, delta
     db = store.db
     review = ReviewStore.__new__(ReviewStore)
     review.db = db
@@ -199,7 +212,9 @@ def items(store, season):
         published = bool(provider) or bool(db.execute('SELECT 1 FROM stat WHERE season=? AND game=? AND player=?', key).fetchone())
         snap = review.get(*key)
         raw = review.get(*key, raw=True) if snap else {}
-        fields = set(active)
+        # Positive independent evidence with no live observation requires review.
+        missing_positive = missing_observations(raw)
+        fields = set(active) | missing_positive
         if snap:
             check = player_preview(snap, pos)
             fields.update(check['pending'] + check['unresolved'])
@@ -219,6 +234,8 @@ def items(store, season):
                         observation_source=raw.get('sources', {}).get(k),
                         dispute=raw.get('disputes', {}).get(k), revision=raw.get('revision', 0),
                         official=official.get(k), published=published)
+            item['missing_positive'] = k in missing_positive
+            item['impact'] = delta(item['dispute'],rules[pos][k],round_name=='SB')
             pin = item['override']
             item['attention'] = not pin
             if pin:
@@ -236,7 +253,15 @@ def items(store, season):
                     pin['reason'] = decision[0] if decision else None
                 item['removal'] = removal_preview(item,rules[pos][k],round_name)
             results.append(item)
-    return results
+    from reliability import warnings
+    alerts = warnings(db,season)
+    grouped = {(a['game'],a['category']) for a in alerts if 'category' in a}
+    for row in results:
+        if (row['game'],row['category']) in grouped and row['attention'] and not (
+                row['override'] or row['dispute'] or row['signals'] or row['official'] is not None
+                or row['observation_source']=='retained'):
+            row['grouped'] = True
+    return annotate(results)
 
 
 def removal_preview(item, weight, round_name):
@@ -265,13 +290,19 @@ def review_queue(store, season, change=None):
         if change:
             if archived or change.get('confirmed') is not True:
                 raise ValueError('Active season and confirmation required')
+            if change.get('action')=='coverage':
+                from reliability import acknowledge
+                acknowledge(store.db,season,change.get('alert'),change.get('reason'))
+                rows=items(store,season)
+                change=None
+        if change:
             item = change.get('item')
             if item not in rows:
                 raise ValueError('Stale review. Reload the queue.')
             key = (season, item['game'], item['player'])
             k = item['category']
             action = change.get('action')
-            if k not in BASE or action not in ('remove','dismiss','confirm'):
+            if k not in BASE or action not in ('remove','dismiss','confirm','live','supplement'):
                 raise ValueError('Invalid review')
             values = read_row(store.db, key)
             if action == 'remove':
@@ -306,9 +337,17 @@ def review_queue(store, season, change=None):
                         store.db.execute('DELETE FROM stat WHERE season=? AND game=? AND player=?',key)
             else:
                 value = 0 if action == 'dismiss' else change.get('value')
+                if action in ('live','supplement'):
+                    if not item['dispute'] or k in TOUCHDOWNS:
+                        raise ValueError('Select a disputed source')
+                    value = float(item['dispute'][action])
                 if value is None or (action == 'dismiss' and k not in TOUCHDOWNS):
                     raise ValueError('Enter a correction')
+                if item.get('related_touchdown') and value and change.get('checked_overlap') is not True:
+                    raise ValueError('Verify both touchdown categories before confirming')
                 original = item['observed'] if item['observed'] is not None else item['provider']
+                if item['dispute']:
+                    original = json.dumps(item['dispute'],sort_keys=True)
                 if item['signals']:
                     original = json.dumps(item['signals'],sort_keys=True)
                 applied = item['published']
@@ -320,4 +359,8 @@ def review_queue(store, season, change=None):
                     values[k] = value
                     write_row(store.db, key, values)
             rows = items(store, season)
-        return dict(items=rows, count=sum(r['attention'] for r in rows), archived=archived)
+        from reliability import warnings
+        alerts = [] if archived else warnings(store.db,season)
+        return dict(items=rows, warnings=alerts,
+                    count=len(alerts)+sum(r['attention'] and not r.get('grouped') for r in rows),
+                    archived=archived)

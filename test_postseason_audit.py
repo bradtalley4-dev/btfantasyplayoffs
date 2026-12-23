@@ -180,3 +180,14 @@ def test_cross_game_conflict_and_wrong_team():
     assert not inferred and 'Conflicting' in reasons['1']
     ref['1','1']['team']='DEN'
     assert not historical_ids(rows[:1],ref,mapping,{})[0]
+
+
+def test_review_only_aliases():
+    from reliability import alias_suggestions
+    rows=[dict(game_id='1',player='Hollywood Brown',player_id='12',team='KC')]
+    ref=[dict(game='G',player='Marquise Brown',team='KC',reference_id='00-123')]
+    assert alias_suggestions(rows,ref,{'1':'G'},{} )[0]['reference_id']=='00-123'
+    assert not alias_suggestions(rows,ref*2,{'1':'G'}, {})
+    assert not alias_suggestions(rows,ref,{'1':'G'},{'13':'00-123'})
+    assert not alias_suggestions(rows,ref,{'1':'H'}, {})
+    assert not alias_suggestions(rows,[dict(ref[0],team='BUF')],{'1':'G'}, {})

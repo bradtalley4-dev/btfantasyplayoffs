@@ -273,6 +273,14 @@ class Handler(BaseHTTPRequestHandler):
    elif self.path=='/api/admin/pool-publish' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     self.reply(201,POOL_APPROVAL.publish(s,d.get('draft_token'),d.get('deadline'),d.get('confirmed')))
+   elif self.path=='/api/admin/audit-alias' and post:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    from registry_workflow import approve_bulk
+    job=AUDIT_JOBS.status(d.get('job'))
+    comparison=((job or {}).get('result') or {}).get('comparison') or {}
+    alias=d.get('alias')
+    if not d.get('job') or alias not in comparison.get('aliases',[]): raise ValueError('Reload the current audit')
+    self.reply(200,approve_bulk(DB,[alias],d.get('confirmed')))
    elif self.path=='/api/admin/provider-identities' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from registry_workflow import approve

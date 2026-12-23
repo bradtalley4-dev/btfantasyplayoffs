@@ -60,7 +60,7 @@ class Feed:
 def decide(store, category, value=None, action='confirm', withdrawal=False):
     items = review_queue(store,Y)['items']
     item, = [i for i in items if i['category']==category]
-    return review_queue(store,Y,dict(item=item,action=action,confirmed=True,value=value,confirm_withdrawal=withdrawal))
+    return review_queue(store,Y,dict(item=item,action=action,confirmed=True,value=value,confirm_withdrawal=withdrawal,checked_overlap=True))
 
 
 def csv_import(store, path, **fields):
@@ -373,3 +373,64 @@ def test_archive_skipped_and_migration_rollback(competition):
     with closing(LifecycleStore(path).db) as db:
         assert not db.execute('SELECT 1 FROM stat_override').fetchone()
         assert read_row(db,KEY)=={'def_sacks':1}
+
+
+def test_category_outage_and_missing_positive(competition):
+    store,review,path=competition
+    feed=Feed(defensive_sacks=0,tackles_for_loss=0,solo_tackles=1,total_tackles=1,passes_defended=0)
+    for _ in range(2):
+        refresh(path,Y,G,client=feed)
+        reconcile(path,Y,{(G,P):dict(ZERO,team='BUF',def_tackles_solo=1,def_qb_hits=2)})
+    queue=review_queue(store,Y)
+    warning,=queue['warnings']
+    assert warning['category']=='def_qb_hits' and queue['count']==1
+    item,=queue['items']
+    assert item['grouped'] and item['missing_positive'] and item['priority']=='High'
+    assert not inspect(store,Y,G)['ready']
+    request=dict(action='coverage',alert=warning,confirmed=True,reason='Checked gamebook')
+    assert review_queue(store,Y,request)['count']==1
+    refresh(path,Y,G,client=feed)
+    assert not inspect(store,Y,G)['ready']
+    with pytest.raises(ValueError):
+        review_queue(store,Y,request)
+    assert decide(store,'def_qb_hits',2)['count']==0
+    assert inspect(store,Y,G)['ready']
+    assert read_row(store.db,KEY)=={}
+
+
+def test_identity_warning_and_refresh(competition):
+    store,review,path=competition
+    class Extra(Feed):
+        def game_stats(self,game):
+            return [dict(row(defensive_sacks=1),player_id='3',player_name='Missing Player'),
+                    dict(row(defensive_sacks=0),player_id='4')]
+    refresh(path,Y,G,client=Extra())
+    alert,=review_queue(store,Y)['warnings']
+    assert alert['name']=='Missing Player' and alert['priority']=='High'
+    assert not read_row(store.db,KEY)
+    refresh(path,Y,G,client=Feed())
+    assert not review_queue(store,Y)['warnings']
+
+
+def test_source_select_protects_disputed_publication(competition):
+    store,review,path=competition
+    csv_import(store,path,def_sacks=1)
+    review.stage(*KEY,dict(ZERO,def_sacks=2),dict(ZERO,def_sacks=3))
+    csv_import(store,path,def_sacks=3)
+    assert float(read_row(store.db,KEY)['def_sacks'])==1
+    item,=review_queue(store,Y)['items']
+    assert float(item['impact']['base'])==-14 and float(item['impact']['power'])==-17.5
+    result=decide(store,'def_sacks',999,action='supplement')
+    assert result['items'][0]['override']['source']=='commissioner:supplement'
+    assert float(read_row(store.db,KEY)['def_sacks'])==3
+    assert result['count']==0
+
+
+def test_cross_category_warning(competition):
+    store,review,path=competition
+    review.stage(*KEY,ZERO,ZERO,dict(fumbles_touchdowns=1,punt_return_touchdowns=1))
+    items=review_queue(store,Y)['items']
+    assert {r['related_touchdown'] for r in items}=={'def_tds','special_teams_tds'}
+    assert all(r['priority']=='High' for r in items)
+    with pytest.raises(ValueError,match='Verify both'):
+        review_queue(store,Y,dict(action='confirm',item=items[0],value=1,confirmed=True))

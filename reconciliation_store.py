@@ -8,6 +8,7 @@ class ReviewStore:
         self.db=sqlite3.connect(path)
         controls.initialize(self.db)
         self.db.executescript('''
+        CREATE TABLE IF NOT EXISTS review_coverage(season TEXT, game TEXT, payload TEXT NOT NULL, PRIMARY KEY(season,game));
         CREATE TABLE IF NOT EXISTS reviewed_identity(provider TEXT, external_id TEXT, reference_id TEXT NOT NULL, PRIMARY KEY(provider,external_id), UNIQUE(provider,reference_id));
         CREATE TABLE IF NOT EXISTS review_snapshot(season TEXT, game TEXT, player TEXT, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(season,game,player));
         CREATE TABLE IF NOT EXISTS review_decision(season TEXT, game TEXT, player TEXT, revision INTEGER, category TEXT, value TEXT NOT NULL, reason TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY(season,game,player,revision,category));

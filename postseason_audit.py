@@ -70,6 +70,8 @@ def audit(year, path, progress, client=None, source=None):
         except Exception:
             game['result'] = 'Request or validation failed'
             continue
+        from reliability import unavailable
+        game['missing_categories'] = unavailable(batch)
         game['records'] = len(batch)
         game['result'] = 'Fetched' if batch else 'No records'
         rows.extend(batch)

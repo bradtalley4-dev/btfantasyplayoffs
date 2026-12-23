@@ -13,12 +13,17 @@ def _plan(store, season, game):
     if not match or match['status']!='final': raise ValueError('Final game required')
     review=ReviewStore.__new__(ReviewStore); review.db=store.db
     pool=dict(store.db.execute('SELECT id,pos FROM player WHERE season=? AND team IN (?,?)',(season,match['home'],match['away'])))
+    from reliability import warnings
+    alerts=[a for a in warnings(store.db,season) if a['game']==game]
     rows={}; blocked=[]
     for p in pool:
         snap=review.get(season,game,p)
         if not snap: continue
         result=player_preview(snap,pool[p],store.rules(season))
-        if not result['complete']: blocked.append(p); continue
+        missing_positive=controls.missing_observations(snap)
+        if not result['complete'] or missing_positive:
+            blocked.append(p)
+            continue
         values={**snap['values'],**{k:v['value'] for k,v in snap['decisions'].items()}}
         if not set(values)<=set(BASE): raise ValueError('Unknown statistic')
         values={k:v for k,v in values.items() if v is not None}
@@ -31,14 +36,14 @@ def _plan(store, season, game):
         for pid in set(json.loads(raw)["picks"].values()):
             selected[pid]=selected.get(pid,0)+1
     absent_details=[dict(id=p,name=name,team=team,position=pos,entries_affected=selected.get(p,0),previously_published=p in old) for p,name,team,pos in store.db.execute("SELECT id,name,team,pos FROM player WHERE season=? ORDER BY team,name,id",(season,)) if p in absent]
-    payload=dict(absent_details=absent_details,season=season,game=game,rows=rows,blocked=sorted(blocked),absent=absent,existing=old,scoreboard=match)
+    payload=dict(warnings=alerts,absent_details=absent_details,season=season,game=game,rows=rows,blocked=sorted(blocked),absent=absent,existing=old,scoreboard=match)
     digest=hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
     return payload,digest
 
 def inspect(store,season,game):
     with store.tx():
         plan,digest=_plan(store,season,game)
-        return dict(token=digest,ready=bool(plan['rows']) and not plan['blocked'],records=len(plan['rows']),blocked=plan['blocked'],absent=plan['absent'],absent_details=plan['absent_details'],selected_absent_count=sum(d['entries_affected']>0 for d in plan['absent_details']),coverage_verified=False)
+        return dict(token=digest,warnings=plan['warnings'],ready=bool(plan['rows']) and not plan['blocked'] and not plan['warnings'],records=len(plan['rows']),blocked=plan['blocked'],absent=plan['absent'],absent_details=plan['absent_details'],selected_absent_count=sum(d['entries_affected']>0 for d in plan['absent_details']),coverage_verified=False)
 
 def publish(store,season,game,token,*,confirmed=False,coverage_reviewed=False,reason=''):
     if confirmed is not True or coverage_reviewed is not True or not isinstance(reason,str) or not reason.strip() or len(reason)>1000:
@@ -46,7 +51,7 @@ def publish(store,season,game,token,*,confirmed=False,coverage_reviewed=False,re
     with store.tx():
         plan,digest=_plan(store,season,game)
         if token!=digest: raise ValueError('Stale publication preview')
-        if not plan['rows'] or plan['blocked']: raise ValueError('Incomplete review')
+        if not plan['rows'] or plan['blocked'] or plan['warnings']: raise ValueError('Incomplete review')
         changed=0
         for p,row in plan['rows'].items():
             old=json.loads(plan['existing'].get(p,'{}'))

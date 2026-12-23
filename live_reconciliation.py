@@ -31,6 +31,8 @@ def refresh(path, season, game, *, client=None):
             mapping=review.mapping('bdl')
             accepted,unresolved=translate(rows,mapping,{external:game},ref)
             if len({r["player_id"] for r in accepted})!=len(accepted): raise ValueError("Duplicate player-game")
+            from reliability import capture
+            capture(review.db,season,game,rows,mapping,ref)
             changed=0
             for r in accepted:
                 p=r['player_id']; old=review.get(season,game,p,raw=True)
