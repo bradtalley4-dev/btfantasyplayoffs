@@ -25,3 +25,13 @@ The Rules page uses one point value per statistic. Receptions, solo tackles and 
 Travis Hunter uses one roster ID with WR and DB eligibility. A standard offensive selection counts against the WR quota. A defensive selection fills a defensive slot. His scoring includes both sides in either slot. Resolve duplicate identities before publishing a pool.
 
 Use the staging historical preview to inspect forced-fumble coverage from nflverse (def_fumbles_forced). The postseason audit compares available BALLDONTLIE observations (forced_fumbles or fumbles_forced) against nflverse. Never infer a force from a recovery or a fumble lost. Check positive events against gamebooks before relying on the field. The historical preview and audits do not write competition scores.
+
+## BALLDONTLIE availability
+
+Under Commissioner → Competition → Availability and research, use **Preview BALLDONTLIE matches** to compare the current feed with the latest available league-wide nflverse weekly roster. Preview works from a fictional season and saves nothing. Check the roster week, report dates, sample matches and Review list. The actual competition includes fewer players.
+
+**Apply BALLDONTLIE injuries** fetches a fresh feed for the current NFL season (March through February) and matches against the actual player pool. Review the saved feed after applying. Use **Last saved injury report** to see the latest successful import, including exceptions. Exact normalized names, team aliases and compatible positions are required. Existing reviewed identity links can veto a match. Commissioner flags and manual clears always win. IR-R is a provider code and makes no promise of a return. PUP-R and NFI-R display as PUP and NFI.
+
+Temporary reports expire seven days after the provider timestamp. Reserve and suspension reports expire after 30 days. Missing or rejected matches fall back to the existing roster and nflverse information. A failed download or zero accepted matches leaves the saved feed intact. The separate nflverse injury refresh uses import time for temporary flag expiry. Verify its report week before use.
+
+After verifying coverage, set BT_BDL_INJURY_SEASON to the competition year to opt into six-hour checks during open submissions. This uses BT_BDL_API_KEY and is independent of BT_INJURY_SEASON. Leave both unset for manual updates. The saved feed is separate from scoring and entries.

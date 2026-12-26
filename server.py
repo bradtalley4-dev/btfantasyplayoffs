@@ -519,6 +519,11 @@ if __name__=='__main__':
  if os.environ.get('BT_OFFSITE_BUCKET'):
   from offsite_backup import start as start_offsite
   start_offsite(DB)
+ if os.environ.get('BT_BDL_INJURY_SEASON'):
+  from league import injury_loop
+  year=os.environ['BT_BDL_INJURY_SEASON']
+  if not re.fullmatch(r'20[0-9]{2}',year): raise SystemExit('Invalid BDL injury season')
+  threading.Thread(target=injury_loop,args=(DB,year,DIAGNOSTIC_LOCK,'bdl-injuries'),daemon=True).start()
  if os.environ.get('BT_INJURY_SEASON'):
   from league import injury_loop
   injury_year=os.environ['BT_INJURY_SEASON']

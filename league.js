@@ -1,8 +1,8 @@
-const availabilityNames={IR:'Injured reserve',SUS:'Suspended',PUP:'Physically unable to perform',NFI:'Non-football injury or illness',RES:'Reserve (reason unconfirmed)',INA:'Inactive for the roster week',OUT:'Out',DOUB:'Doubtful',QUES:'Questionable',UNK:'Unverified designation'};
+const availabilityNames={'IR-R':'Injured reserve (provider code IR-R, return unconfirmed)',IR:'Injured reserve',SUS:'Suspended',PUP:'Physically unable to perform',NFI:'Non-football injury or illness',RES:'Reserve (reason unconfirmed)',INA:'Inactive for the roster week',OUT:'Out',DOUB:'Doubtful',QUES:'Questionable',UNK:'Unverified designation'};
 const leagueTime=t=>t?new Date(t*1000).toLocaleString():'unavailable';
 function badge(p){
  if(!p?.status)return '';
- const label=availabilityNames[p.status]+' · '+(p.manual?'Commissioner':p.report_week?'Report week '+p.report_week:'Roster')+' · Updated '+leagueTime(p.status_at);
+ const label=availabilityNames[p.status]+' · '+(p.manual?'Commissioner':p.injury_source|| (p.report_week?'Report week '+p.report_week:'Roster'))+' · Updated '+leagueTime(p.status_at);
  return `<span class="availability ${esc(p.status)}" title="${esc(label)}" aria-label="${esc(label)}">${esc(p.status)}</span>`;
 }
 const statusNote='<details><summary>Availability and scoring guide</summary><p>'+Object.entries(availabilityNames).map(([k,v])=>badge({status:k})+' '+v).join(' ')+'</p><p>Inactive players may return in a later week. Reports may be delayed. No label does not guarantee participation. All listed players remain selectable. Check before final submission. * Partial scores use only reported statistics.</p></details>';
@@ -36,6 +36,7 @@ function profile(players){
   const peak=Math.max(1,...p.weeks.map(w=>Math.abs(w.points)));
   return `<h3>${esc(p.name)} · ${esc(p.team)} · ${esc((p.positions||[p.pos]).join('/'))}${badge(p)}</h3>
    <p>Availability updated ${leagueTime(p.status_at)} · Stats imported ${leagueTime(p.research_at)}</p>`+
+   (p.injury_source?'<p><strong>BALLDONTLIE · '+leagueTime(p.status_at)+'</strong> '+esc(p.injury_comment||'')+'</p>':'')+
    (p.weeks.length?'<div class="league-chart" aria-hidden="true">'+p.weeks.map(w=>
     `<div title="${scoreText(w.points)}" style="height:${Math.max(1,100*Math.abs(w.points)/peak)}%;background:${w.points<0?'#b21c2d':'#275481'}"><small>${esc(w.week)}</small></div>`).join('')+'</div>'+
    table(['Week','Team','Opponent','Points','Power','Reported stats'],p.weeks.map(w=>[
@@ -224,8 +225,11 @@ loadAdmin=async function(){
  box.className='panel';box.id='infoPanel';
  $('adminBody').append(box);
  box.innerHTML=`<h2>Availability and research</h2>
- <p>Refresh regular-season scores or latest-week injury reports from nflverse. Unmatched players keep previous data. Verify reports before relying on them. Manual designations take priority.</p>
- <div class="league-tools"><button data-task="research">Refresh weekly scores</button><button data-task="injuries">Refresh injury reports</button></div>
+ <p>Refresh regular-season scores or latest-week injury reports from nflverse. Preview compares current injuries with the latest league-wide nflverse roster without saving. Applying a complete feed replaces prior BALLDONTLIE reports for the current competition. Missing matches fall back to roster or nflverse reports. Verify reports before relying on them. Manual designations take priority.</p>
+ <div class="league-tools"><button data-task="research">Refresh weekly scores</button><button data-task="injuries">Refresh nflverse injuries</button>
+ <button data-task="injury-preview">Preview BALLDONTLIE matches</button>
+ <button data-task="bdl-injuries">Apply BALLDONTLIE injuries</button>
+ <button data-task="injury-review">Last saved injury report</button></div><div id="injuryReview"></div>
  <div class="league-tools"><input type="search" id="infoSearch" placeholder="Team or player"><select id="infoPlayer" aria-label="Player"></select>
  <select id="infoCode" aria-label="Designation"><option value="auto">Use provider</option><option value="">Clear flag manually</option>${Object.keys(availabilityNames).filter(c=>c!=='UNK').map(c=>'<option>'+c+'</option>').join('')}</select>
  <button data-task="status">Save availability</button></div><p id="infoCurrent"></p><p id="infoResult" role="status"></p>`;
@@ -263,10 +267,23 @@ loadAdmin=async function(){
  box.onclick=async e=>{
   const action=e.target.dataset.task;
   if(!action)return;
+  if(action==='bdl-injuries'&&!confirm('Replace current BALLDONTLIE reports for '+season+'? Manual flags stay in effect.'))return;
   const player=$('infoPlayer').value,code=$('infoCode').value;
   box.inert=true;$('infoResult').textContent='Updating…';
   try{
    const r=await api('/api/admin/player-info',{season,action,player,code:code==='auto'?null:code},adminKey);
+   if(['injury-preview','injury-review','bdl-injuries'].includes(action)){
+    if(action==='bdl-injuries')POOLS[season]=await api('/api/pool/'+season);
+    if(!box.isConnected)return;
+    show();
+    $('infoResult').textContent='';
+    const panel=$('injuryReview');
+    if(!r.matches){panel.textContent='No saved injury report.';return}
+    const rows=Object.values(r.matches);
+    const group=(title,list)=>'<details><summary>'+title+' ('+list.length+')</summary>'+table(['Player','Team','Provider status','Report date','Decision'],list.map(i=>[esc(i.name),esc(i.team),esc(i.raw),esc(i.date||'Unknown'),esc(i.reason||i.status)+(i.comment?'<br>'+esc(i.comment):'')]))+'</details>';
+    panel.innerHTML='<p><strong>'+(r.preview?'Preview only · Week '+r.week:'Saved feed')+' · '+r.year+'</strong> · '+leagueTime(r.checked)+' · '+r.records+' reports · '+r.skipped+' outside scope</p>'+group('Review',r.review)+group('Matched',rows);
+    return;
+   }
    POOLS[season]=await api('/api/pool/'+season);
    if(box.isConnected){show();$('infoResult').textContent='Updated '+r.updated+(r.week?' · Week '+r.week:'')+(r.retained!=null?' · Retained '+r.retained:'')}
   }catch(e){if(box.isConnected)$('infoResult').textContent=e.message}

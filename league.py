@@ -10,6 +10,7 @@ from backend import digest
 from identity import canonical
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS injury_snapshot(season TEXT PRIMARY KEY REFERENCES season(id),payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS league_player(
  season TEXT, player TEXT, roster TEXT, report TEXT, override TEXT,
  updated REAL, override_at REAL, report_week INTEGER, weekly TEXT, imported REAL,
@@ -22,7 +23,7 @@ CREATE TABLE IF NOT EXISTS league_reaction(
  message INTEGER REFERENCES league_message(id), actor TEXT, emoji TEXT,
  PRIMARY KEY(message,actor));
 """
-RESERVE_CODES = ('IR','SUS','PUP','NFI','RES')
+RESERVE_CODES = ('IR-R','IR','SUS','PUP','NFI','RES')
 CODES = RESERVE_CODES + ('INA','OUT','DOUB','QUES')
 DESIGNATIONS = {'RESERVE':'RES','INJURED RESERVE':'IR','SUSPENDED':'SUS',
                 'QUESTIONABLE':'QUES','DOUBTFUL':'DOUB','NON-FOOTBALL INJURY':'NFI',
@@ -63,14 +64,24 @@ def seed(db,season,players):
 
 
 def summaries(store, season, detail=False):
+    import injuries
+    live=injuries.snapshot(store,season).get('matches',{})
+    now=time.time()
     rules=store.rules(season)
     result={}
     for pid,pos,roster,report,override,updated,week,raw,at in store.db.execute("""
         SELECT p.id,p.pos,l.roster,l.report,l.override,CASE WHEN l.override IS NULL THEN l.updated ELSE l.override_at END,l.report_week,l.weekly,l.imported
         FROM player p JOIN league_player l ON p.season=l.season AND p.id=l.player WHERE p.season=?""",(season,)):
+        if report in ('OUT','DOUB','QUES') and (not updated or now-updated>=7*injuries.DAY):
+            report=None
         use_report=override is None and roster not in RESERVE_CODES and bool(report)
         status=override if override is not None else (report if use_report else roster or '')
         item=dict(status=status,manual=override is not None,report_week=week if use_report else None,status_at=updated,research_at=at)
+        source=live.get(pid)
+        if override is None and source and now-source['at'] < (30 if source['status'] in injuries.RESERVES else 7)*injuries.DAY:
+            item.update(status=source['status'],status_at=source['at'],report_week=None,injury_source='BALLDONTLIE')
+            if detail:
+                item['injury_comment']=source['comment']
         result[pid]=item
         if at is None:
             continue
@@ -104,6 +115,9 @@ def set_status(store,season,pid,code):
 
 
 def refresh(store,season,kind,provider=None,*,automatic=False):
+    if kind in ('injury-preview','injury-review','bdl-injuries'):
+        import injuries
+        return injuries.run(store,season,kind,provider,automatic)
     from pool_stats import enrich
     from updates import HTTPSProvider
     if not season.isascii() or not season.isdigit() or len(season)!=4 or store.archived(season):
@@ -237,8 +251,8 @@ def chat(store,season,token,admin,data):
                     latest=latest(),reader=reader,admin=admin,archived=archived)
 
 
-def injury_loop(path,season,lock):
-    """Optional hourly check. Never opens, closes or submits entries."""
+def injury_loop(path,season,lock,kind="injuries"):
+    """Optional availability check. Never opens, closes or submits entries."""
     import logging
     from lifecycle import LifecycleStore
     while True:
@@ -253,14 +267,14 @@ def injury_loop(path,season,lock):
                             store.check_invitation_open(season)
                         except ValueError:
                             return
-                        refresh(store,season,'injuries',automatic=True)
+                        refresh(store,season,kind,automatic=True)
                 finally:
                     store.db.close()
             except Exception as exc:
                 logging.warning('Injury check failed (%s). Previous data retained.',type(exc).__name__)
             finally:
                 lock.release()
-        time.sleep(3600)
+        time.sleep(21600 if kind=="bdl-injuries" else 3600)
 
 
 def historical_research(**sources):
