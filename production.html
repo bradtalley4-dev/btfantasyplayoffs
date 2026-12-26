@@ -52,6 +52,23 @@ span.availability{display:inline-block;background:#fff4ea;border-radius:5px;padd
 .research-grid th button{padding:0;background:none;color:inherit;border:0;white-space:nowrap}
 .research-grid td:first-child{position:sticky;left:0;background:white;z-index:1}
 .research-grid td button{padding:4px 8px;text-align:left}
+.picks-table td,.picks-table th{padding:10px 7px;font-variant-numeric:tabular-nums}
+.picks-table td:nth-child(2){white-space:normal;overflow-wrap:anywhere;min-width:8rem}
+.picks-table td:nth-child(4){width:34%}
+.board-teams,.board-powers{display:grid;gap:4px;grid-template-columns:repeat(2,minmax(3rem,1fr))}
+.board-powers{grid-template-columns:repeat(4,minmax(5.5rem,1fr))}
+.board-pick{display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;white-space:normal;overflow-wrap:anywhere;padding:5px 3px;border-radius:6px;font-size:.84rem;font-weight:650;line-height:1.2;background:#eaf0f8}
+.board-pick small{font-size:.68rem;letter-spacing:.05em;margin-top:3px}
+.board-pick.eliminated{color:#9f2332;background:#fff0f1}
+.board-pick.eliminated>span:first-child,.board-key s{text-decoration:line-through 1.5px;color:#9f2332}
+.board-pick.finalist,.board-key>span{color:#096139;background:#dcf6e7}
+.board-key{font-size:.88rem;line-height:1.6}
+.board-key>span{padding:3px 6px;border-radius:5px}
+.pick-access{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.board-mobile{padding:0 10px 5px;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:8px}
+.board-mobile strong{font-size:.75rem;text-transform:uppercase;letter-spacing:.04em}
+.board-mobile .board-powers{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr))}
+.board-mobile .board-teams{max-width:9rem}
 </style><header><div class="brand">BT FANTASY PLAYOFFS<small>THE ULTIMATE POSTSEASON CHALLENGE</small></div><label>Season <select id="year"></select></label></header><nav id="nav"></nav><main id="main"></main><footer>BT Fantasy Playoffs • Official competition • Scores provisional</footer><script>
 function publishedLeader(entries,leaders){
  if(!entries.length||!leaders?.length)return {label:'Awaiting statistics',points:null};
@@ -156,7 +173,10 @@ render=function(){
  let e=d.entries, h=(page==='Home'?`<section class="hero public-intro"><div class="eyebrow">${esc(y)} season • The postseason challenge</div><h1>Every play matters.</h1><p>One team. Thirty-two players. Four rounds. One champion.</p></section>`:'')+'<div class="scoring-status"><div role="status"><strong>'+esc(label)+'</strong><small>'+esc(stamp.replace(/^ · /,''))+(stamp?' · ':'')+''+(d.archived?'Archived scoring rules apply.':!u?'Import status unavailable.':'Live estimates are separate. Published scores may be incomplete.')+'</small></div><button onclick="render()">Refresh</button></div>';
  if(page==='Matchups'){let games=await api('/api/scoreboard/'+y);if(v!==requestVersion)return;$('main').innerHTML=h+'<h2>NFL playoff scoreboard</h2><p>Round-by-round matchups. Reported results are provisional until confirmed.</p>'+playoffBracket(games)+scoreboardCards(games);return;}
  if(!d.revealed){$('main').innerHTML=h+'<p>Entries and scoring are hidden until roster reveal.</p>';return;}
- let board=(r=null)=>{let desktop='<div class="standings-table">'+table(['Rank','Participant',...(r===null?[...rounds,'Bonus','Overall']:['Points'])],ranked(e,x=>r===null?x.total:x.round_values[r]).map(([rank,x])=>[rank,`<button class="link" onclick="participant(${e.indexOf(x)})">${esc(x.name)}</button>`,...(r===null?[...x.round_values.map(fmt),fmt(x.bonus),fmt(x.total)]:[fmt(x.round_values[r])])]))+'</div>';return r!==null?desktop:desktop.replace('standings-table','standings-table desktop-detail')+mobileDetails(['Rank','Participant','Overall'],ranked(e,x=>x.total).map(([rank,x])=>({summary:[d.leaders?.length?rank:'—',`<button class="link" onclick="participant(${e.indexOf(x)})">${esc(x.name)}</button>`,fmt(x.total)],details:[...x.round_values.map((v,i)=>[rounds[i],fmt(v)]),['Bonus',fmt(x.bonus)]]})));};
+ const overall=page==='Home'||page==='Leaderboard';
+ const results=overall?await api('/api/scoreboard/'+y).catch(()=>null):null;
+ if(v!==requestVersion)return;
+ const board=(r=null)=>standingsBoard(e,r,d.leaders?.length,overall?playoffPicks(results,d.sb):null,overall&&!results);
  if(['Home','Leaderboard','Rounds'].includes(page)){
   let preview=await api('/api/provisional-standings/'+y).catch(()=>null);if(v!==requestVersion)return;
   if(preview&&preview.enabled&&preview.revealed){
@@ -267,7 +287,48 @@ async function backupStatus(){try{let d=await api('/api/admin/backup-status',nul
 async function downloadBackup(){if(!confirm('Download private competition data? Store the file securely.'))return;try{let r=await fetch('/api/admin/backup-download',{method:'POST',headers:{'X-BT-Authorization':'Bearer '+adminKey,'Content-Type':'application/json'},body:JSON.stringify({confirmed:true})});if(!r.ok)throw Error('Backup download failed ('+r.status+')');let u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download='bt-competition-'+new Date().toISOString().replace(/[:.]/g,'-')+'.db';a.click();setTimeout(()=>URL.revokeObjectURL(u),30000);if($('backupMessage'))$('backupMessage').textContent='Snapshot downloaded. Keep a secure independent copy.';}catch(e){if($('backupMessage'))$('backupMessage').textContent=e.message;}}
 
 function rosterSections(players){let groups=[['Standard offense',p=>p.kind!=='power'&&['QB','RB','WR','TE'].includes(p.pos)],['Standard defense',p=>p.kind!=='power'&&['DL','LB','DB'].includes(p.pos)],['Power Players',p=>p.kind==='power'],['Other selections',p=>p.kind!=='power'&&!['QB','RB','WR','TE','DL','LB','DB'].includes(p.pos)]];return groups.map(([label,match])=>{let rows=players.filter(match);let name=p=>esc(p.name)+badge(POOLS[$('year').value]?.find(x=>x.id===p.id))+(p.kind==='power'?' <span class="badge power">1.25×</span>':'');return rows.length?`<h3>${label} (${rows.length})</h3><div class="desktop-detail">`+table(['Player','Team','Pos',...rounds,'Bonus','Total'],rows.map(p=>[name(p),esc(p.team),esc(p.pos),...p.scores.map(fmt),fmt(p.bonus),`<strong>${fmt(sum(p.scores)+p.bonus)}</strong>`]))+'</div>'+mobileDetails(['Player','Team / Pos','Total'],rows.map(p=>({summary:[name(p),esc(p.team)+' / '+esc(p.pos),fmt(sum(p.scores)+p.bonus)],details:[...p.scores.map((v,i)=>[rounds[i],fmt(v)]),['Bonus',fmt(p.bonus)]]}))):''}).join('')}
-function mobileDetails(heads,rows){return '<div class="mobile-detail'+(heads[0]==='Player'?' roster-mobile':'')+'"><div class="mobile-score-head">'+heads.map(h=>`<span>${esc(h)}</span>`).join('')+'</div>'+rows.map(r=>'<div class="mobile-score-row"><div class="mobile-score-head">'+r.summary.map(c=>`<span>${c}</span>`).join('')+'</div><details><summary>Round breakdown</summary><dl>'+r.details.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')+'</dl></details></div>').join('')+'</div>'}
+function playoffPicks(games,superBowl){
+ const finalists=new Set(superBowl),out=new Set();
+ for(const g of games||[]){
+  if(g.status!=='final'||g.round==='SB'||!Number.isInteger(g.home_score)||!Number.isInteger(g.away_score)||g.home_score===g.away_score)continue;
+  const homeWon=g.home_score>g.away_score;
+  out.add(homeWon?g.away:g.home);
+  if(g.round==='CONF')finalists.add(homeWon?g.home:g.away);
+ }
+ function pick(team,text,player=false){
+  const state=finalists.has(team)?'finalist':out.has(team)?'eliminated':'';
+  const label=state==='finalist'?'Super Bowl team':state==='eliminated'?'Eliminated':'';
+  return `<span class="board-pick ${state}" title="${esc([team,label].filter(Boolean).join(' · '))}"><span>${esc(text)}</span>${player?'<small>'+esc(team)+'</small>':''}${label?'<span class="pick-access"> · '+label+'</span>':''}</span>`;
+ }
+ return entry=>{
+  const teams=['NFC','AFC'].map(c=>entry.predictions.find(t=>conf(t)===c));
+  const powers=entry.players.filter(p=>p.kind==='power');
+  const slots=['NFC','AFC'].flatMap(c=>[true,false].map(off=>powers.find(p=>conf(p.team)===c&&OFF.includes(p.pos)===off)));
+  return [
+   '<div class="board-teams">'+teams.map(t=>t?pick(t,t):'—').join('')+'</div>',
+   '<div class="board-powers">'+slots.map(p=>p?pick(p.team,p.name,true):'—').join('')+'</div>'
+  ];
+ };
+}
+
+function standingsBoard(entries,r,showRank,drawPicks,unavailable){
+ const rows=ranked(entries,x=>r===null?x.total:x.round_values[r]).map(([rank,x])=>{
+  const name=`<button class="link" onclick="participant(${entries.indexOf(x)})">${esc(x.name)}</button>`;
+  return {rank,x,name,picks:drawPicks?drawPicks(x):[]};
+ });
+ if(r!==null)return '<div class="standings-table">'+table(['Rank','Participant','Points'],rows.map(({rank,x,name})=>[rank,name,fmt(x.round_values[r])]))+'</div>';
+ const legend=drawPicks?'<p class="board-key"><span>Green highlights Super Bowl teams.</span> <s>Strikethrough</s> marks eliminated picks. NFC first, then AFC. Offense before defense.</p>':'';
+ const warning=unavailable?'<p role="status">Game results unavailable. Elimination marks may be incomplete.</p>':'';
+ const desktop=table(['Rank','Participant',...(drawPicks?['SB picks','Power Players']:[]),...(drawPicks?['WC','DIV','CONF','SB']:rounds),'Bonus','Overall'],
+  rows.map(({rank,x,name,picks})=>[rank,name,...picks,...x.round_values.map(fmt),fmt(x.bonus),fmt(x.total)]));
+ const mobile=mobileDetails(['Rank','Participant','Overall'],rows.map(({rank,x,name,picks})=>({
+  summary:[showRank?rank:'—',name,fmt(x.total)],
+  extra:drawPicks?'<div class="board-mobile"><strong>SB picks</strong>'+picks[0]+'<strong>Power Players</strong>'+picks[1]+'</div>':'',
+  details:[...x.round_values.map((v,i)=>[rounds[i],fmt(v)]),['Bonus',fmt(x.bonus)]]
+ })));
+ return legend+warning+'<div class="standings-table desktop-detail'+(drawPicks?' picks-table':'')+'">'+desktop+'</div>'+mobile;
+}
+function mobileDetails(heads,rows){return '<div class="mobile-detail'+(heads[0]==='Player'?' roster-mobile':'')+'"><div class="mobile-score-head">'+heads.map(h=>`<span>${esc(h)}</span>`).join('')+'</div>'+rows.map(r=>'<div class="mobile-score-row"><div class="mobile-score-head">'+r.summary.map(c=>`<span>${c}</span>`).join('')+'</div>'+(r.extra||'')+'<details><summary>Round breakdown</summary><dl>'+r.details.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')+'</dl></details></div>').join('')+'</div>'}
 
 let ownershipState={rows:[],total:0};
 function ownershipControls(rows){let options=k=>[...new Set(rows.map(p=>p[k]))].sort().map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');return `<div class="ownership-controls"><label>Player <input id="ownSearch" type="search" placeholder="Search players" oninput="filterOwnership()"></label><label>Team <select id="ownTeam" onchange="filterOwnership()"><option value="">All teams</option>${options('team')}</select></label><label>Position <select id="ownPos" onchange="filterOwnership()"><option value="">All positions</option>${options('pos')}</select></label></div>`}
