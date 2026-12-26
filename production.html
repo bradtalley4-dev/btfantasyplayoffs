@@ -52,12 +52,13 @@ span.availability{display:inline-block;background:#fff4ea;border-radius:5px;padd
 .research-grid th button{padding:0;background:none;color:inherit;border:0;white-space:nowrap}
 .research-grid td:first-child{position:sticky;left:0;background:white;z-index:1}
 .research-grid td button{padding:4px 8px;text-align:left}
-.picks-table td,.picks-table th{padding:10px 7px;font-variant-numeric:tabular-nums}
+.round-best{display:inline-block;background:#c4f2d6;color:#075432;font-weight:800;border-radius:5px;padding:3px 5px}
+.picks-table td,.picks-table th{padding:6px 7px;font-variant-numeric:tabular-nums}
 .picks-table td:nth-child(2){white-space:normal;overflow-wrap:anywhere;min-width:8rem}
 .picks-table td:nth-child(4){width:34%}
 .board-teams,.board-powers{display:grid;gap:4px;grid-template-columns:repeat(2,minmax(3rem,1fr))}
 .board-powers{grid-template-columns:repeat(4,minmax(5.5rem,1fr))}
-.board-pick{display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;white-space:normal;overflow-wrap:anywhere;padding:5px 3px;border-radius:6px;font-size:.84rem;font-weight:650;line-height:1.2;background:#eaf0f8}
+.board-pick{display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;white-space:normal;overflow-wrap:anywhere;padding:3px;border-radius:6px;font-size:.84rem;font-weight:650;line-height:1.2;background:#eaf0f8}
 .board-pick small{font-size:.68rem;letter-spacing:.05em;margin-top:3px}
 .board-pick.eliminated{color:#9f2332;background:#fff0f1}
 .board-pick.eliminated>span:first-child,.board-key s{text-decoration:line-through 1.5px;color:#9f2332}
@@ -293,10 +294,11 @@ function playoffPicks(games,superBowl){
   if(g.status!=='final'||g.round==='SB'||!Number.isInteger(g.home_score)||!Number.isInteger(g.away_score)||g.home_score===g.away_score)continue;
   const homeWon=g.home_score>g.away_score;
   out.add(homeWon?g.away:g.home);
-  if(g.round==='CONF')finalists.add(homeWon?g.home:g.away);
+  if(g.round==='CONF'&&!superBowl?.length)finalists.add(homeWon?g.home:g.away);
  }
+ const fieldSet=finalists.size===2&&new Set([...finalists].map(conf)).size===2;
  function pick(team,text,player=false){
-  const state=finalists.has(team)?'finalist':out.has(team)?'eliminated':'';
+  const state=finalists.has(team)?'finalist':(fieldSet||out.has(team))?'eliminated':'';
   const label=state==='finalist'?'Super Bowl team':state==='eliminated'?'Eliminated':'';
   return `<span class="board-pick ${state}" title="${esc([team,label].filter(Boolean).join(' · '))}"><span>${esc(text)}</span>${player?'<small>'+esc(team)+'</small>':''}${label?'<span class="pick-access"> · '+label+'</span>':''}</span>`;
  }
@@ -311,20 +313,27 @@ function playoffPicks(games,superBowl){
  };
 }
 
+function roundHighlights(entries){
+ const best=rounds.map((_,i)=>entries.reduce((top,x)=>Math.max(top,x.round_values[i]),-Infinity));
+ return (score,i)=>score!==0&&score===best[i]
+  ? '<span class="round-best" title="Round leader"><span class="pick-access">Round leader </span>'+fmt(score)+'</span>'
+  : fmt(score);
+}
 function standingsBoard(entries,r,showRank,drawPicks,unavailable){
+ const points=roundHighlights(entries);
  const rows=ranked(entries,x=>r===null?x.total:x.round_values[r]).map(([rank,x])=>{
   const name=`<button class="link" onclick="participant(${entries.indexOf(x)})">${esc(x.name)}</button>`;
   return {rank,x,name,picks:drawPicks?drawPicks(x):[]};
  });
- if(r!==null)return '<div class="standings-table">'+table(['Rank','Participant','Points'],rows.map(({rank,x,name})=>[rank,name,fmt(x.round_values[r])]))+'</div>';
- const legend=drawPicks?'<p class="board-key"><span>Green highlights Super Bowl teams.</span> <s>Strikethrough</s> marks eliminated picks. NFC first, then AFC. Offense before defense.</p>':'';
+ if(r!==null)return '<div class="standings-table">'+table(['Rank','Participant','Points'],rows.map(({rank,x,name})=>[rank,name,points(x.round_values[r],r)]))+'</div>';
+ const legend=drawPicks?'<p class="board-key"><span>Green marks Super Bowl teams and round leaders.</span> <s>Strikethrough</s> marks eliminated picks. NFC first, then AFC. Offense before defense.</p>':'';
  const warning=unavailable?'<p role="status">Game results unavailable. Elimination marks may be incomplete.</p>':'';
  const desktop=table(['Rank','Participant',...(drawPicks?['SB picks','Power Players']:[]),...(drawPicks?['WC','DIV','CONF','SB']:rounds),'Bonus','Overall'],
-  rows.map(({rank,x,name,picks})=>[rank,name,...picks,...x.round_values.map(fmt),fmt(x.bonus),fmt(x.total)]));
+  rows.map(({rank,x,name,picks})=>[rank,name,...picks,...x.round_values.map(points),fmt(x.bonus),fmt(x.total)]));
  const mobile=mobileDetails(['Rank','Participant','Overall'],rows.map(({rank,x,name,picks})=>({
   summary:[showRank?rank:'—',name,fmt(x.total)],
   extra:drawPicks?'<div class="board-mobile"><strong>SB picks</strong>'+picks[0]+'<strong>Power Players</strong>'+picks[1]+'</div>':'',
-  details:[...x.round_values.map((v,i)=>[rounds[i],fmt(v)]),['Bonus',fmt(x.bonus)]]
+  details:[...x.round_values.map((v,i)=>[rounds[i],points(v,i)]),['Bonus',fmt(x.bonus)]]
  })));
  return legend+warning+'<div class="standings-table desktop-detail'+(drawPicks?' picks-table':'')+'">'+desktop+'</div>'+mobile;
 }

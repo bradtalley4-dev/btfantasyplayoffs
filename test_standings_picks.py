@@ -19,6 +19,11 @@ const entry = {predictions:['BUF','SEA'],players:[
   ['BUF','QB'],['SEA','DB'],['KC','DL'],['PHI','WR']
 ].map(([team,pos])=>({team,pos,name:'<'+pos,kind:'power'}))};
 entry.players.push({team:'BUF',pos:'QB',name:'Standard',kind:'standard'});
+const incomplete = playoffPicks([],['PHI','KC'])(entry);
+assert.equal(incomplete[0].match(/board-pick eliminated/g).length,2);
+assert.equal(incomplete[1].match(/board-pick eliminated/g).length,2);
+assert.equal(incomplete[1].match(/board-pick finalist/g).length,2);
+assert.doesNotMatch(playoffPicks([],['PHI'])(entry).join(''),/eliminated/);
 const game = {round:'CONF',home:'SEA',away:'PHI',home_score:10,away_score:20};
 for(const status of ['scheduled','live','halftime','reported','unknown']){
   assert.doesNotMatch(playoffPicks([{...game,status}],[])(entry).join(''),/eliminated|finalist/);
@@ -36,4 +41,12 @@ assert.equal(picks.match(/board-pick finalist/g).length,2);
 assert.doesNotMatch(picks,/eliminated/);
 assert.match(power,/eliminated[^>]*><span>&lt;WR/);
 assert.match(power,/finalist[^>]*><span>&lt;DB/);
+const rounds=['WC','DIV','CONF','SB'];
+const fmt=n=>n.toFixed(2);
+const points=roundHighlights([{round_values:[8,0,4,9]},{round_values:[8,0,5,6]}]);
+assert.match(points(8,0),/round-best/);
+assert.equal(points(0,1),'0.00');
+assert.equal(points(4,2),'4.00');
+assert.match(points(5,2),/round-best/);
+assert.match(points(9,3),/round-best/);
 """, text=True, check=True)
