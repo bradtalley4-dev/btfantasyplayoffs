@@ -19,6 +19,7 @@ def reconcile(path, season, rows):
         aliases={ '_'.join(g.split('_')[:2]+[canonical(t) for t in g.split('_')[2:]]):g for g in eligible }
         if len(aliases)!=len(eligible): raise ValueError('Ambiguous game aliases')
         pool=dict(r.db.execute('SELECT id,team FROM player WHERE season=?',(season,)))
+        fields=s.rules(season)["QB"]
         changed=matched=0
         seen=set()
         for (game,p), row in rows.items():
@@ -28,7 +29,7 @@ def reconcile(path, season, rows):
             seen.add((game,p))
             teams=r.db.execute('SELECT home,away FROM game WHERE season=? AND id=?',(season,game)).fetchone()
             if canonical(row['team'])!=canonical(pool[p]) or canonical(pool[p]) not in map(canonical,teams): raise ValueError('Supplement team mismatch')
-            supplemental={k:number(row.get(k)) for k in BASE}
+            supplemental={k:number(row.get(k)) for k in fields}
             supplemental[RECOVERY]=recovery(row)
             old=r.get(season,game,p,raw=True)
             live={}

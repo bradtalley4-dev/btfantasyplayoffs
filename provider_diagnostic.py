@@ -2,7 +2,7 @@
 import argparse,csv,json
 from collections import Counter
 from decimal import Decimal
-from scoring import BASE,RULES
+from scoring import BASE,RULES,FORCED,new_season_rules
 from pool_draft import POSITIONS, EXCLUDED
 from identity import canonical
 
@@ -34,7 +34,7 @@ def reference(path,season):
 
 def compare(ref, snapshots, approved_positions=None):
     approved_positions=approved_positions or {}
-    seen=set(); matched=set(); counts=Counter(); categories={k:Counter() for k in BASE}; differences=[]; unmatched=[]
+    seen=set(); matched=set(); counts=Counter(); categories={k:Counter() for k in (*BASE,FORCED)}; differences=[]; unmatched=[]
     for s in snapshots:
         key=(s['game_id'],s['player_id'])
         if key in seen: raise ValueError('Duplicate provider row')
@@ -43,15 +43,15 @@ def compare(ref, snapshots, approved_positions=None):
         if not r or canonical(s['team'])!=canonical(r['team']):
             unmatched.append(key); continue
         matched.add(key); counts['matched']+=1
-        raw=r.get('position',s.get('position')); pos=normalize_position(approved_positions.get(key[1],raw)); rules=RULES.get(pos);
+        raw=r.get('position',s.get('position')); pos=normalize_position(approved_positions.get(key[1],raw)); weights=new_season_rules(r.get('season') or key[0].split('_')[0]); rules=weights.get(pos);
         if not rules and str(raw).strip().upper() in EXCLUDED and key[1] not in approved_positions: counts['ineligible_position']+=1
         provider_pos=normalize_position(s.get('position'))
         if provider_pos is None: counts['provider_position_unknown']+=1
         elif provider_pos in EXCLUDED: counts['provider_position_ineligible']+=1
         elif pos is not None and provider_pos!=pos: counts['position_disagreement']+=1
         delta=Decimal(0); complete=True; changes={}
-        for k in BASE:
-            a=number(r[k]); b=number(s['stats'].get(k))
+        for k in weights['QB']:
+            a=number(r.get(k)); b=number(s['stats'].get(k))
             if a is None or b is None:
                 categories[k]['unavailable']+=1; complete=False; continue
             if a==b: categories[k]['equal']+=1

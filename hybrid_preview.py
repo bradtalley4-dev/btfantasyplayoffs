@@ -1,5 +1,5 @@
 """Pure reconciliation preview; never writes official statistics."""
-from scoring import BASE
+from scoring import BASE, FORCED
 from provider_diagnostic import number
 from stat_controls import TOUCHDOWNS, RECOVERY
 
@@ -9,7 +9,9 @@ def preview(live, postgame=None, previous=None):
     """
     postgame=postgame or {}; previous=previous or {}
     values={}; sources={}; disputes={}; pending=[]
-    for k in BASE:
+    fields=list(BASE)
+    if any(FORCED in row for row in (live,postgame,previous)): fields.append(FORCED)
+    for k in fields:
         a=number(live.get(k)); b=number(postgame.get(k)); old=number(previous.get(k))
         if k in TOUCHDOWNS:
             v=b if b is not None else old
@@ -31,7 +33,7 @@ def evidence(live, postgame, previous, components=None):
     """Keep one set of observations per touchdown category, never a component sum."""
     result = preview(live, postgame, previous['values'] if previous else None)
     # Preserve independent agreement too, so a later correction can create a dispute.
-    agreed = {k:str(number(v)) for k,v in postgame.items() if k in BASE
+    agreed = {k:str(number(v)) for k,v in postgame.items() if k in result["values"]
               and number(v) is not None and number(v)==number(live.get(k))
               and result['sources'][k]=='live'}
     if agreed:

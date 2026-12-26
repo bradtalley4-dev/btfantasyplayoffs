@@ -1,12 +1,16 @@
 import json,time
 import stat_controls as controls
 from decimal import Decimal
-from backend import Store,conf
+from backend import Store,conf,slot_position
 BASE=dict(passing_yards=.04,passing_tds=4,passing_interceptions=-2,carries=.25,rushing_yards=.1,rushing_tds=6,receiving_yards=.1,receiving_tds=6,fumbles_lost_total=-2,def_sacks=8,def_tackles_for_loss=4,def_qb_hits=3,def_pass_defended=6,def_interceptions=10,fumble_recovery_opp=4,def_tds=6,special_teams_tds=6,kickoff_return_yards=.05,punt_return_yards=.1,receptions=1,def_tackles_solo=2,def_tackle_assists=1)
 RULES={p:{**BASE,**({'receptions':1.5} if p=='WR' else {'receptions':3} if p=='TE' else {'def_tackles_solo':2.5,'def_tackle_assists':1.5} if p=='DB' else {'def_tackles_for_loss':6,'def_qb_hits':5} if p=='DL' else {})} for p in ('QB','RB','WR','TE','DL','LB','DB')}
-UNIVERSAL_IDP=dict(def_tackles_solo=1.25,def_tackle_assists=.75,def_sacks=14,def_tackles_for_loss=3,def_qb_hits=4,def_pass_defended=10,def_interceptions=12,fumble_recovery_opp=4,def_tds=6)
+FORCED='def_fumbles_forced'
+UNIVERSAL_IDP=dict(def_tackles_solo=1,def_tackle_assists=1,def_sacks=10,def_tackles_for_loss=3,def_qb_hits=4,def_pass_defended=8,def_interceptions=10,def_fumbles_forced=8,fumble_recovery_opp=4,def_tds=6)
 def new_season_rules(y):
- return {p:{**weights,**(UNIVERSAL_IDP if p in ('DL','LB','DB') and str(y).isdigit() and int(y)>=2026 else {})} for p,weights in RULES.items()}
+ # BASE and RULES remain the original input schema and pre-2026 fallback.
+ if str(y).isdigit() and int(y)>=2026:
+  return {pos:{**BASE,**UNIVERSAL_IDP} for pos in RULES}
+ return {pos:weights.copy() for pos,weights in RULES.items()}
 D=lambda x:Decimal(str(x))
 ROUNDS=('WC','DIV','CONF','SB')
 class ScoringStore(Store):
@@ -20,7 +24,10 @@ class ScoringStore(Store):
  def configure(self,y,rules):
   with self.tx():
    if (hasattr(self,'archived') and self.archived(y)) or self.state(y)[1] or self.db.execute('SELECT 1 FROM entry JOIN invite USING(token_hash) WHERE season=?',(y,)).fetchone(): raise ValueError('Scoring locked')
-   if set(rules)!=set(RULES) or any(set(rules[p])!=set(BASE) or any(type(v) not in (int,float) or not D(v).is_finite() for v in rules[p].values()) for p in rules): raise ValueError('Invalid rules')
+   if not isinstance(rules,dict): raise ValueError('Invalid rules')
+   fields=set(self.rules(y)["QB"])
+   if FORCED in fields and any(v!=rules.get("QB") for v in rules.values()): raise ValueError("All positions must use the same scoring")
+   if set(rules)!=set(RULES) or any(set(rules[p])!=fields or any(type(v) not in (int,float) or not D(v).is_finite() for v in rules[p].values()) for p in rules): raise ValueError('Invalid rules')
    self.db.execute('INSERT OR REPLACE INTO scoring_config VALUES (?,?)',(y,json.dumps(rules)))
  def record(self,y,game,round_,home,away,player,stats,allow_round_change=False):
   with self.tx():
@@ -28,7 +35,7 @@ class ScoringStore(Store):
    if hasattr(self,'archived') and self.archived(y): raise ValueError('Season archived')
    teams={r[0] for r in self.db.execute('SELECT code FROM team WHERE season=?',(y,))}; row=self.db.execute('SELECT team FROM player WHERE season=? AND id=?',(y,player)).fetchone()
    if round_ not in ROUNDS or home==away or not {home,away}<=teams or not row or row[0] not in (home,away) or (round_=='SB' and conf(home)==conf(away)): raise ValueError('Invalid game or player')
-   if not isinstance(stats,dict) or not set(stats)<=set(BASE) or any(type(v) not in (int,float) or not D(v).is_finite() for v in stats.values()): raise ValueError('Invalid stats')
+   if not isinstance(stats,dict) or not set(stats)<=set(self.rules(y)["QB"]) or any(type(v) not in (int,float) or not D(v).is_finite() for v in stats.values()): raise ValueError('Invalid stats')
    old=self.db.execute('SELECT round,home,away FROM game WHERE season=? AND id=?',(y,game)).fetchone()
    if old and old!=(round_,home,away):
     if not (allow_round_change and y=='2099' and game.startswith('TEST-') and old[1:]==(home,away)): raise ValueError('Game metadata conflict: existing round or teams differ')
@@ -73,7 +80,7 @@ class ScoringStore(Store):
     players=[]
     for slot,p in e['picks'].items():
      info=pool[p]; power=slot.split('-')[0] in ('AFC','NFC'); a=[points.get(p,{}).get(r,D(0))*(D('1.25') if power else D(1)) for r in ROUNDS]; bonus=a[3]*D('.25') if e['pred'].get(conf(info['team']))==info['team'] else D(0)
-     players.append(dict(**info,kind='power' if power else 'standard',scores=a,bonus=bonus))
+     players.append(dict(info,pos=slot_position(info['name'],info['pos'],slot[-1]),kind='power' if power else 'standard',scores=a,bonus=bonus))
     x=standings[e['name']]; out['entries'].append(dict(**x,round_values=[x['rounds'][r] for r in ROUNDS],players=players,predictions=[e['pred'][c] for c in ('AFC','NFC')]))
    for r,h,a in self.db.execute('SELECT round,home,away FROM game WHERE season=? ORDER BY id',(y,)):
     out['games'].append(dict(round=r,home=h,away=a))

@@ -19,23 +19,24 @@ def dashboard(store, path, season):
         # Use the same database transaction for a consistent view; no schema writes.
         review=ReviewStore.__new__(ReviewStore); review.db=store.db
         exists=store.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_snapshot'").fetchone()
+        rules=store.rules(season)
+        fields=rules['QB']
         snapshots={}
         published={(g,p):json.loads(raw) for g,p,raw in store.db.execute('SELECT game,player,values_json FROM stat WHERE season=?',(season,))}
         for key in all_keys:
             if key in published:
-                values={k:published[key].get(k) for k in BASE}
-                snapshots[key]=dict(values=values,sources=dict.fromkeys(BASE,'published'),pending=[],disputes={},decisions={},revision=0)
+                values={k:published[key].get(k) for k in fields}
+                snapshots[key]=dict(values=values,sources=dict.fromkeys(fields,'published'),pending=[],disputes={},decisions={},revision=0)
         if exists:
             for g,p in all_keys:
                 snap=review.get(season,g,p)
                 if snap is not None:
                     if (g,p) in snapshots:
                         old=snapshots[g,p]['values']
-                        for k in BASE:
+                        for k in fields:
                             if snap['values'].get(k) is None:
                                 snap['values'][k]=old[k]; snap['sources'][k]='retained'
                     snapshots[g,p]=snap
-        rules=store.rules(season)
         leaders=player_leaders(pool,snapshots,rules)
         selected_snapshots={k:snapshots[k] for k in expected if k in snapshots}
         return dict(official=False,revealed=True,entries=standings(entries,pool,games,expected,selected_snapshots,rules),leaders=leaders,games=len(games),expected=len(expected),available=len(selected_snapshots),schedule_verified=False)

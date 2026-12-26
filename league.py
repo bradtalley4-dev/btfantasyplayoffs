@@ -63,6 +63,7 @@ def summaries(store, season, detail=False):
         item.update(partial=any(w['missing'] for w in weekly),reference_games=len(scores),reference_ppg=float(sum(scores)/len(scores)) if scores else None)
         if detail:
             item['weekly']=weekly
+            item['weights']=rules[pos]
     return result
 
 
@@ -95,7 +96,7 @@ def refresh(store,season,kind,provider=None,*,automatic=False):
         path=Path(tmp)/'data.csv'
         if kind=='research':
             (provider or HTTPSProvider(base+f'stats_player/stats_player_week_{season}.csv')).fetch(path)
-            enrich(dict(season=season,week=18,players=players),path)
+            enrich(dict(season=season,week=18,players=players),path,scoring_rules=store.rules(season))
             updates={p['id']:json.dumps(p['weekly']) for p in players if p['weekly']}
         elif kind=='injuries':
             (provider or HTTPSProvider(base+f'injuries/injuries_{season}.csv')).fetch(path)
@@ -245,18 +246,34 @@ def historical_research(**sources):
     """Build the staging preview without accessing the competition database."""
     from lifecycle import LifecycleStore
     from pool_draft import download_draft, DraftApproval
+    from backend import player_positions
     from updates import HTTPSProvider
     sources.setdefault('stats_provider', HTTPSProvider(
         'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2025.csv'))
-    draft=DraftApproval().preview(download_draft(2025,18,**sources))
+    draft=DraftApproval().preview(download_draft(2025,18,scoring_year='2026',**sources))
     store=LifecycleStore(':memory:')
     try:
         store.new_season('2026',time.time()+3600,draft['teams'],draft['players'])
         detail=summaries(store,'2026',True)
-        players=[dict(id=p['id'],name=p['name'],team=p['team'],pos=p['pos'],**detail[p['id']])
+        players=[dict(id=p['id'],name=p['name'],team=p['team'],pos=p['pos'],positions=player_positions(p['name'],p['pos']),**detail[p['id']])
                  for p in draft['players']]
         if not any(p.get('reference_games') for p in players):
             raise ValueError('No matching 2025 regular-season games')
-        return dict(players=players,warnings=len(draft['warnings']))
+        from collections import Counter
+        excluded={p['id'] for p in draft['excluded_players']}
+        counts=Counter()
+        warnings=[]
+        for warning in draft['warnings']:
+            group='Excluded' if warning.get('id') in excluded else 'Review'
+            label=warning.get('status') or warning['reason']
+            counts[group+' · '+label]+=1
+            warnings.append(dict(group=group,reason=label,name=warning.get('name'),team=warning.get('team'),id=warning.get('id')))
+        from scoring import FORCED
+        coverage=dict(missing=0,zero=0,positive=0)
+        for player in players:
+            for week in player['weekly']:
+                value=week['values'].get(FORCED)
+                coverage['missing' if value is None else 'positive' if Decimal(value) else 'zero']+=1
+        return dict(players=players,forced_coverage=coverage,warnings=len(draft['warnings']),warning_counts=counts,warning_rows=warnings)
     finally:
         store.db.close()

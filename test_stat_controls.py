@@ -25,7 +25,7 @@ Y = '2099'
 G = '2099_19_DEN_BUF'
 P = 'BUF-LB-1'
 KEY = (Y, G, P)
-ZERO = dict.fromkeys(BASE, 0)
+ZERO = dict.fromkeys([*BASE,'def_fumbles_forced'], 0)
 
 
 @pytest.fixture
@@ -126,14 +126,14 @@ def test_protected_overrides_and_restore(competition):
         csv_import(store,path,def_sacks=n)
         assert float(read_row(store.db,KEY)['def_sacks'])==3
         assert review.get(*KEY)['values']['def_sacks']=='3'
-        assert store.dashboard(Y)['leaders'][0]['score']==48
+        assert store.dashboard(Y)['leaders'][0]['score']==36
     current=next(i for i in review_queue(store,Y)['items'] if i['category']=='def_sacks')
     override=current['override']
     assert float(override['original'])==1 and override['source']=='commissioner' and override['at']>0
     decide(store,'def_sacks',action='remove')
     assert float(read_row(store.db,KEY)['def_sacks'])==4
     assert float(review.get(*KEY)['values']['def_sacks'])==4
-    assert store.dashboard(Y)['leaders'][0]['score']==62
+    assert store.dashboard(Y)['leaders'][0]['score']==46
 
 
 def test_unknown_zero_and_imported_td(competition):
@@ -293,8 +293,8 @@ def test_legacy_refresh_alert_release_and_restore(competition, tmp_path):
             assert {i['category'] for i in queue['items'] if i['attention']} == set(original)
         item = next(i for i in queue['items'] if i['category']=='def_sacks')
         assert item['override']['source']=='legacy:unknown'
-        assert float(item['removal']['standard'])==-28
-        assert float(item['removal']['power'])==-35
+        assert float(item['removal']['standard'])==-20
+        assert float(item['removal']['power'])==-25
         decide(upgraded,'def_sacks',action='remove')
         assert read_row(upgraded.db,KEY)['def_sacks']==0
     backup = tmp_path/'backup.db'
@@ -345,7 +345,7 @@ def test_no_replacement_requires_explicit_fresh_consent(competition):
     item,=review_queue(store,Y)['items']
     impact=item['removal']
     assert impact['withdrawal'] and impact['replacement'] is None
-    assert float(impact['points'])==42 and float(impact['power'])==-52.5
+    assert float(impact['points'])==30 and float(impact['power'])==-37.5
     before=store.standings(Y)
     with pytest.raises(ValueError,match='withdrawal'):
         decide(store,'def_sacks',action='remove')
@@ -419,7 +419,7 @@ def test_source_select_protects_disputed_publication(competition):
     csv_import(store,path,def_sacks=3)
     assert float(read_row(store.db,KEY)['def_sacks'])==1
     item,=review_queue(store,Y)['items']
-    assert float(item['impact']['base'])==-14 and float(item['impact']['power'])==-17.5
+    assert float(item['impact']['base'])==-10 and float(item['impact']['power'])==-12.5
     result=decide(store,'def_sacks',999,action='supplement')
     assert result['items'][0]['override']['source']=='commissioner:supplement'
     assert float(read_row(store.db,KEY)['def_sacks'])==3
@@ -434,3 +434,20 @@ def test_cross_category_warning(competition):
     assert all(r['priority']=='High' for r in items)
     with pytest.raises(ValueError,match='Verify both'):
         review_queue(store,Y,dict(action='confirm',item=items[0],value=1,confirmed=True))
+
+
+def test_forced_fumbles_reconcile_and_protect(competition):
+    store,review,path=competition
+    csv_import(store,path,def_fumbles_forced='')
+    assert [i['category'] for i in review_queue(store,Y)['items']]==['def_fumbles_forced']
+    for _ in range(2):
+        csv_import(store,path,def_fumbles_forced=1)
+        assert store.dashboard(Y)['leaders'][0]['score']==8
+    store.record(Y,G,'WC','BUF','DEN',P,{'def_fumbles_forced':2})
+    csv_import(store,path,def_fumbles_forced=0)
+    assert store.dashboard(Y)['leaders'][0]['score']==16
+    decide(store,'def_fumbles_forced',action='remove')
+    assert store.dashboard(Y)['leaders'][0]['score']==0
+    refresh(path,Y,G,client=Feed(forced_fumbles=1))
+    reconcile(path,Y,{(G,P):dict(ZERO,team='BUF',def_fumbles_forced=2)})
+    assert review.get(*KEY)['disputes']['def_fumbles_forced']=={'live':'1','supplement':'2'}

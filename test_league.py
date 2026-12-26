@@ -64,8 +64,8 @@ def test_weekly(store,tmp_path):
         league.refresh(store,'2099','research',FileProvider(path))
     result=league.summaries(store,'2099',True)
     player=result['BUF-DL-1']
-    assert [w['points'] for w in player['weekly']]==[18,0,None]
-    assert player['reference_games']==2 and player['reference_ppg']==9
+    assert [w['points'] for w in player['weekly']]==[14,0,None]
+    assert player['reference_games']==2 and player['reference_ppg']==7
     assert player['weekly'][0]['team']=='DEN'
     assert not result['BUF-DL-2'].get('weekly')
     assert store.standings('2099')==original
@@ -166,7 +166,8 @@ def test_isolated_preview(tmp_path,store):
     stats=fixture('weekly',[['season','season_type','game_id','week','player_id',*BASE],
         [2025,'REG','first',1,'BUFDE',*[int(k=='def_sacks') for k in BASE]]])
     data=league.historical_research(schedule_provider=schedule,roster_provider=roster,stats_provider=stats)
+    assert data['forced_coverage']==dict(missing=1,zero=0,positive=0)
     assert len(data['players'])==28
-    assert next(p for p in data['players'] if p['id']=='BUFDE')['reference_ppg']==14
+    assert next(p for p in data['players'] if p['id']=='BUFDE')['reference_ppg']==10
     assert store.dashboard('2099')==before
     assert len(store.catalog())==1

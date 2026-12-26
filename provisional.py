@@ -11,8 +11,8 @@ def player_preview(snapshot, position, rules=None):
         if k not in snapshot['disputes'] or decision['value'] not in snapshot['disputes'][k].values():
             raise ValueError('Invalid review decision')
         values[k]=decision['value']
-    missing={k for k in BASE if values.get(k) is None}
-    pending={k for k in pending|missing if relevant(position,k,values)}
+    missing={k for k in weights if values.get(k) is None}
+    pending={k for k in pending|missing if k in weights and relevant(position,k,values)}
     pending.update(snapshot.get('candidates',{}))
-    points=sum((D(values[k])*D(weights[k]) for k in BASE if values.get(k) is not None and k not in snapshot.get("candidates",{})),D(0))
+    points=sum((D(values[k])*D(weights[k]) for k in weights if values.get(k) is not None and k not in snapshot.get("candidates",{})),D(0))
     return dict(points=str(points),power_points=str(points*D('1.25')),pending=sorted(pending),unresolved=sorted(unresolved),revision=snapshot['revision'],complete=not (pending or unresolved),official=False)

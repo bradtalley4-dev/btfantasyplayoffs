@@ -22,9 +22,9 @@ def audit(path, season, pool, mapping, rules=RULES):
             if p not in players: continue
             info=players[p]
             if canonical(info['team'])!=canonical(row['team']): raise ValueError('Reference team mismatch')
-            values={k:Decimal(row[k]) for k in BASE if row[k]}
+            values={k:Decimal(row[k]) for k in rules[info['pos']] if row.get(k)}
             if not all(v.is_finite() for v in values.values()): raise ValueError('Nonfinite statistic')
-            if len(values)<len(BASE): incomplete+=1
+            if len(values)<len(rules[info['pos']]): incomplete+=1
             points=sum((v*Decimal(str(rules[info['pos']][k])) for k,v in values.items()),Decimal(0))
             if not any(v and rules[info['pos']][k] for k,v in values.items()): continue
             total+=1

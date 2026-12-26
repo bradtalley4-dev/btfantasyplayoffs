@@ -6,7 +6,7 @@ from identity import canonical
 from provider_diagnostic import normalize_position, number
 from provider_identity import translate
 from provider_workflow import name_key, suffix_key
-from scoring import BASE, new_season_rules
+from scoring import BASE, FORCED, new_season_rules
 from stat_controls import RECOVERY, TOUCHDOWNS
 
 # Only expand full first names. Never guess from an initial or surname alone.
@@ -100,7 +100,7 @@ def compare_reference(rows, games, ref, identities):
         item.update(player=row['player_name'], team=row['team'], stats=row['stats'],
                     reason=reasons.get(item['player_id'], item['reason']))
     seen, differences, events, checks, matches = set(), [], [], [], []
-    counts = {k:Counter() for k in BASE if k not in TOUCHDOWNS}
+    counts = {k:Counter() for k in (*BASE,FORCED) if k not in TOUCHDOWNS}
     for row in matched:
         key = row['game_id'], row['player_id']
         seen.add(key)
@@ -111,9 +111,9 @@ def compare_reference(rows, games, ref, identities):
                     provider_id=row['provider_id'], reference_id=key[1],
                     method='approved' if row['provider_id'] in identities else 'historical')
         matches.append(dict(**info, reference_name=record.get('player_display_name'), position=pos,
-                            provider=row['stats'], reference={k:record.get(k) for k in BASE}))
+                            provider=row['stats'], reference={k:record.get(k) for k in (*BASE,FORCED)}))
         for k, count in counts.items():
-            a, b = number(record.get(k)), number(row['stats'][k])
+            a, b = number(record.get(k)), number(row['stats'].get(k))
             if a is None or b is None:
                 count['unavailable'] += 1
                 count['both_missing' if a is b else 'provider_missing' if b is None else 'reference_missing'] += 1
@@ -126,9 +126,9 @@ def compare_reference(rows, games, ref, identities):
                 count['different'] += 1
             # An unavailable value has no measurable delta.
             estimate = None
-            if weights and None not in (a,b):
+            if weights and k in weights and None not in (a,b):
                 estimate = impact((b-a)*Decimal(str(weights[k])), key[0])
-            differences.append(dict(**info, category=k, provider=row['stats'][k],
+            differences.append(dict(**info, category=k, provider=row['stats'].get(k),
                                     reference=record.get(k), impact=estimate))
         for k, fields in TOUCHDOWNS.items():
             reports = {f:row['candidate_components'].get(f) for f in fields}
@@ -142,7 +142,7 @@ def compare_reference(rows, games, ref, identities):
         name = record.get('player_display_name') or key[1]
         if key not in seen:
             missing.append(dict(game=key[0], player=name, team=record['team'], reference_id=key[1],
-                                stats={k:record.get(k) for k in BASE}))
+                                stats={k:record.get(k) for k in (*BASE,FORCED)}))
         for k in (*TOUCHDOWNS, RECOVERY):
             value = number(record.get(k))
             if value:

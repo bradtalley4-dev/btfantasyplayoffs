@@ -49,7 +49,17 @@ class ReviewStore:
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             old=self.get(season,game,player,raw=True)
-            result=evidence(live,postgame or {},old,components)
+            # A historical competition may predate forced-fumble scoring.
+            from scoring import FORCED
+            postgame=postgame or {}
+            if self.db.execute("SELECT 1 FROM sqlite_master WHERE name='season'").fetchone() and self.db.execute(
+                    'SELECT 1 FROM season WHERE id=?',(season,)).fetchone():
+                config=self.db.execute("SELECT 1 FROM sqlite_master WHERE name='scoring_config'").fetchone()
+                row=config and self.db.execute('SELECT rules FROM scoring_config WHERE season=?',(season,)).fetchone()
+                if not row or FORCED not in json.loads(row[0])['QB']:
+                    live={k:v for k,v in live.items() if k!=FORCED}
+                    postgame={k:v for k,v in postgame.items() if k!=FORCED}
+            result=evidence(live,postgame,old,components)
             self.save_snapshot((season,game,player),old,result)
             return self.get(season,game,player)
 

@@ -3,7 +3,7 @@ import os, csv, tempfile, threading, logging, argparse, json
 from pathlib import Path
 from scheduled_backup import run
 from updates import HTTPSProvider
-from scoring import BASE
+from scoring import BASE,FORCED
 
 def backup_loop(database, directory, interval, stop, keep=None):
     while not stop.is_set():
@@ -42,7 +42,7 @@ def inspect_coverage(provider, kind, year):
     from identity import canonical
     rounds={19:'WC',20:'DIV',21:'CONF',22:'SB'}
     counts=Counter(); games=defaultdict(set); seen=set(); duplicates=0; invalid=0
-    fields={k:Counter() for k in BASE}; positions=Counter(); ids=set()
+    fields={k:Counter() for k in (*BASE,FORCED)}; positions=Counter(); ids=set()
     with tempfile.TemporaryDirectory() as tmp:
         path=Path(tmp)/'feed.csv'; provider.fetch(path)
         with path.open(encoding='utf-8-sig',newline='') as f:
@@ -72,7 +72,7 @@ def inspect_coverage(provider, kind, year):
                         if not p or {canonical(row['team']),canonical(row['opponent_team'])}!={a,h}: raise ValueError()
                         key=(game,p); ids.add(p); positions[row.get('position') or 'unknown']+=1
                         for k,c in fields.items():
-                            v=row[k].strip()
+                            v=(row.get(k) or '').strip()
                             if not v: c['blank']+=1; continue
                             try:
                                 n=float(v)

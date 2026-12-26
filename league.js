@@ -15,6 +15,18 @@ function researchRow(p){
  return {...p,weeks,metrics:[p.reference_games,avg,recent(3),recent(5),scores.length?Math.max(...scores):null,scores.length?Math.min(...scores):null,avg==null?null:avg*1.25]};
 }
 const metrics=['Games','Avg','Last 3','Last 5','High','Low','Power avg'];
+function breakdown(p,w){
+ const rows=Object.entries(w.values);
+ function line([key,value]){
+  const weight=p.weights?.[key];
+  return '<div>'+esc(statLabel(key))+' · '+esc(value)+(weight==null?'':' × '+esc(weight)+' = <strong>'+fmt(Number(value)*weight)+'</strong>')+'</div>';
+ }
+ const zeroes=rows.filter(([,v])=>Number(v)===0);
+ return '<details><summary>Breakdown</summary>'+rows.filter(([,v])=>Number(v)!==0).map(line).join('')+
+  (zeroes.length?'<details><summary>Show all statistics</summary>'+zeroes.map(line).join('')+'</details>':'')+
+  (w.missing.length?'<p>Unavailable · '+w.missing.map(k=>esc(statLabel(k))).join(', ')+'</p>':'')+
+  '<p>Standard '+scoreText(w.points)+(w.missing.length?'*':'')+' · Power '+(w.points==null?'—':fmt(w.points*1.25))+'</p></details>';
+}
 function profile(players){
  const box=document.createElement('dialog');
  box.className='league-profile';
@@ -22,14 +34,13 @@ function profile(players){
  table(['Player',...metrics],players.map(p=>[esc(p.name)+badge(p),...p.metrics.map(scoreText)]))+
  players.map(p=>{
   const peak=Math.max(1,...p.weeks.map(w=>Math.abs(w.points)));
-  return `<h3>${esc(p.name)} · ${esc(p.team)} · ${esc(p.pos)}${badge(p)}</h3>
+  return `<h3>${esc(p.name)} · ${esc(p.team)} · ${esc((p.positions||[p.pos]).join('/'))}${badge(p)}</h3>
    <p>Availability updated ${leagueTime(p.status_at)} · Stats imported ${leagueTime(p.research_at)}</p>`+
    (p.weeks.length?'<div class="league-chart" aria-hidden="true">'+p.weeks.map(w=>
     `<div title="${scoreText(w.points)}" style="height:${Math.max(1,100*Math.abs(w.points)/peak)}%;background:${w.points<0?'#b21c2d':'#275481'}"><small>${esc(w.week)}</small></div>`).join('')+'</div>'+
    table(['Week','Team','Opponent','Points','Power','Reported stats'],p.weeks.map(w=>[
     esc(w.week),esc(w.team)||'—',esc(w.opponent)||'—',scoreText(w.points)+(w.missing.length?'*':''),w.points==null?'—':fmt(w.points*1.25),
-    '<details><summary>Breakdown</summary>'+Object.entries(w.values).map(([k,v])=>esc(statLabel(k))+' '+esc(v)).join('<br>')+
-    (w.missing.length?'<p>Unavailable: '+w.missing.map(k=>esc(statLabel(k))).join(', ')+'</p>':'')+'</details>'])):'<p>No weekly records available.</p>');
+    breakdown(p,w)])):'<p>No weekly records available.</p>');
  }).join('')+statusNote;
  document.body.append(box);
  box.onclose=()=>box.remove();
@@ -48,18 +59,21 @@ async function research(root,y,preview=null){
  const filter=(id,title,list)=>`<select aria-label="${title}" id="${id}"><option value="">All ${title}</option>${list.map(v=>'<option>'+esc(v)+'</option>').join('')}</select>`;
  root.innerHTML=`<h2>Player research · ${esc(y)}</h2><section class="panel">
  ${preview?'<p><strong>Historical preview · 2026 default scoring</strong> · Week 18 rosters · '+preview.warnings+' roster warnings · No competition changes</p>':''}
+ ${preview?.forced_coverage?'<p>Forced fumbles · Player weeks with an event '+esc(preview.forced_coverage.positive)+' · Reported zero '+esc(preview.forced_coverage.zero)+' · Missing '+esc(preview.forced_coverage.missing)+'</p>':''}
+ ${preview?'<details><summary>Roster warning breakdown</summary>'+Object.entries(preview.warning_counts||{}).map(([k,n])=>esc(k)+' · '+n).join('<br>')+table(['Group','Player','Team','Reason'],(preview.warning_rows||[]).map(w=>[esc(w.group),esc(w.name||w.id),esc(w.team),esc(w.reason)]))+'</details>':''}
  <p>Regular season under this competition’s rules. Averages use recorded games, including partial scores (*). Missing weeks are excluded. Power average adds 25%.</p>${statusNote}
  <div class="league-tools"><input id="look" type="search" placeholder="Search players">
  ${filter('teamFilter','teams',[...new Set(players.map(p=>p.team))].sort())}
  ${filter('posFilter','positions',[...OFF,...DEF])}${filter('sideFilter','units',['Offense','Defense'])}
  ${filter('confFilter','conferences',['AFC','NFC'])}
- <label><input id="healthy" type="checkbox"> Hide flagged players</label></div>
+ <label>Minimum games <input type="number" id="minGames" value="0" min="0" max="18" step="1"></label> <label><input id="healthy" type="checkbox"> Hide flagged players</label></div>
  <div class="league-tools"><button id="compare">Compare</button><button id="resetStudy">Reset</button><span id="found"></span></div></section><div id="studyRows" class="research-grid"></div>`;
  function draw(){
-  const list=players.filter(p=>p.name.toLowerCase().includes($('look').value.trim().toLowerCase())&&
-   (!$('teamFilter').value||$('teamFilter').value===p.team)&&(!$('posFilter').value||$('posFilter').value===p.pos)&&
+  const list=players.filter(p=>(p.reference_games??0)>=Number($('minGames').value)&&p.name.toLowerCase().includes($('look').value.trim().toLowerCase())&&
+   (!$('teamFilter').value||$('teamFilter').value===p.team)&&
    (!$('confFilter').value||$('confFilter').value===conf(p.team))&&(!$('healthy').checked||!p.status)&&
-   (!$('sideFilter').value||$('sideFilter').value===(OFF.includes(p.pos)?'Offense':'Defense')));
+   (p.positions||[p.pos]).some(pos=>(!$('posFilter').value||$('posFilter').value===pos)&&
+    (!$('sideFilter').value||$('sideFilter').value===(OFF.includes(pos)?'Offense':'Defense'))));
   list.sort((a,b)=>{
    const x=a.metrics[sort],z=b.metrics[sort];
    if(sort===-1)return direction*a.name.localeCompare(b.name);
@@ -70,7 +84,7 @@ async function research(root,y,preview=null){
   $('compare').textContent='Compare ('+chosen.size+'/4)';
   $('studyRows').innerHTML=table(['Pick',...['Player',...metrics].map((m,i)=>`<button data-sort="${i-1}">${m}${sort===i-1?direction>0?' ↑':' ↓':''}</button>`)],list.map((p,i)=>[
     `<input aria-label="Compare ${esc(p.name)}" type="checkbox" data-index="${i}" ${chosen.has(p)?'checked':chosen.size>=4?'disabled':''}>`,
-    `<button data-profile="${i}">${esc(p.name)}${badge(p)}${p.partial?'*':''}</button> ${esc(p.team)} · ${esc(p.pos)}`,...p.metrics.map((v,j)=>j?scoreText(v):esc(v??'—'))]));
+    `<button data-profile="${i}">${esc(p.name)}${badge(p)}${p.partial?'*':''}</button> ${esc(p.team)} · ${esc((p.positions||[p.pos]).join('/'))}`,...p.metrics.map((v,j)=>j?scoreText(v):esc(v??'—'))]));
   $('studyRows').onclick=e=>{
    const d=e.target.closest('button,input')?.dataset;
    if(!d)return;

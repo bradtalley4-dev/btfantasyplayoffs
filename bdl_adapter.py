@@ -2,7 +2,7 @@
 import os,json,time,urllib.request,urllib.parse,urllib.error
 from decimal import Decimal
 from provider_diagnostic import number
-from scoring import BASE
+from scoring import BASE, FORCED
 
 FIELDS=dict(fumble_recovery_opp='fumbles_recovered',passing_yards='passing_yards',passing_tds='passing_touchdowns',passing_interceptions='passing_interceptions',carries='rushing_attempts',rushing_yards='rushing_yards',rushing_tds='rushing_touchdowns',receptions='receptions',receiving_yards='receiving_yards',receiving_tds='receiving_touchdowns',fumbles_lost_total='fumbles_lost',def_tackles_solo='solo_tackles',def_sacks='defensive_sacks',def_tackles_for_loss='tackles_for_loss',def_qb_hits='qb_hits',def_pass_defended='passes_defended',def_interceptions='defensive_interceptions',kickoff_return_yards='kick_return_yards',punt_return_yards='punt_return_yards')
 
@@ -10,6 +10,10 @@ def normalize(row):
     stats=dict.fromkeys(BASE)
     for target,source in FIELDS.items():
         v=number(row.get(source)); stats[target]=str(v) if v is not None else None
+    forced={number(row.get(k)) for k in ('forced_fumbles','fumbles_forced')} - {None}
+    if len(forced)==1:
+        value=forced.pop()
+        if value>=0 and value==int(value): stats[FORCED]=str(value)
     # Candidate components are diagnostic only; never silently fill nulls.
     candidates={k: (str(v) if (v:=number(row.get(k))) is not None else None) for k in ("fumbles_recovered","fumbles_touchdowns","interception_touchdowns","kick_return_touchdowns","punt_return_touchdowns")}
     total=number(row.get('total_tackles')); solo=number(row.get('solo_tackles'))

@@ -5,6 +5,15 @@ AFC=set('BAL BUF CIN CLE DEN HOU IND JAX KC LAC LV MIA NE NYJ PIT TEN'.split())
 OFF={'QB':3,'RB':4,'WR':5,'TE':2}; DEF={'DL','LB','DB'}
 def conf(t): return 'AFC' if t in AFC else 'NFC'
 def digest(s): return hashlib.sha256(s.encode()).hexdigest()
+def player_positions(name,pos):
+ if pos in ('WR','DB','ATH') and name.strip().casefold().replace(',','').rstrip('.') in ('travis hunter','travis hunter jr'):
+  return ['WR','DB']
+ return [pos]
+
+def slot_position(name,pos,side):
+ group=OFF if side=='O' else DEF
+ return next((p for p in player_positions(name,pos) if p in group),pos)
+
 class Store:
  def __init__(self,path):
   self.db=sqlite3.connect(path,isolation_level=None); self.db.execute('PRAGMA foreign_keys=ON'); self.db.executescript('''
@@ -85,6 +94,7 @@ class Store:
    teams={r[0] for r in self.db.execute('SELECT code FROM team WHERE season=?',(y,))}; slots={t+'-'+side for t in teams|{'AFC','NFC'} for side in 'OD'}
    pool={r[0] for r in self.db.execute('SELECT id FROM player WHERE season=?',(y,))}
    if not isinstance(picks,dict) or not set(picks)<=slots or any(not isinstance(v,str) or (v and v not in pool) for v in picks.values()): raise ValueError('Invalid draft picks')
+   if len(set(filter(None,picks.values())))!=sum(bool(v) for v in picks.values()): raise ValueError('Duplicate draft player')
    if not isinstance(pred,dict) or not set(pred)<={'AFC','NFC'} or any(not isinstance(v,str) or (v and (v not in teams or conf(v)!=k)) for k,v in pred.items()): raise ValueError('Invalid draft predictions')
    self.db.execute('INSERT INTO participant_draft VALUES (?,?,?) ON CONFLICT(token_hash) DO UPDATE SET payload=excluded.payload,revision=excluded.revision',(h,json.dumps(dict(picks=picks,pred=pred)),revision+1))
    return dict(revision=revision+1)
@@ -97,9 +107,9 @@ class Store:
    if locked or revealed or now>=deadline: raise ValueError('Submissions closed')
    teams={r[0] for r in self.db.execute('SELECT code FROM team WHERE season=?',(y,))}; slots={t+'-'+s:(t,None,s) for t in teams for s in 'OD'}; slots.update({c+'-'+s:(None,c,s) for c in ('AFC','NFC') for s in 'OD'})
    if not isinstance(picks,dict) or set(picks)!=set(slots) or not all(isinstance(v,str) for v in picks.values()) or len(set(picks.values()))!=32: raise ValueError('Invalid slots or duplicate players')
-   pool={r[0]:r[1:] for r in self.db.execute('SELECT id,team,pos FROM player WHERE season=?',(y,))}; counts=dict.fromkeys(OFF,0)
+   pool={r[0]:r[1:] for r in self.db.execute('SELECT id,team,pos,name FROM player WHERE season=?',(y,))}; counts=dict.fromkeys(OFF,0)
    for k,p in picks.items():
-    t,c,s=slots[k]; team,pos=pool.get(p,('',''))
+    t,c,s=slots[k]; team,pos,name=pool.get(p,('','','')); pos=slot_position(name,pos,s)
     if pos not in (OFF if s=='O' else DEF) or (t and team!=t) or (c and conf(team)!=c): raise ValueError('Ineligible player: '+k)
     if t and s=='O': counts[pos]+=1
    if counts!=OFF: raise ValueError('Incorrect offensive quotas')

@@ -25,7 +25,7 @@ def _plan(store, season, game):
             blocked.append(p)
             continue
         values={**snap['values'],**{k:v['value'] for k,v in snap['decisions'].items()}}
-        if not set(values)<=set(BASE): raise ValueError('Unknown statistic')
+        if not set(values)<=set(store.rules(season)[pool[p]]): raise ValueError('Unknown statistic')
         values={k:v for k,v in values.items() if v is not None}
         if any(not D(v).is_finite() for v in values.values()): raise ValueError('Nonfinite statistic')
         rows[p]=dict(revision=snap['revision'],values={k:str(D(values[k])) for k in values})

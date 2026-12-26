@@ -216,7 +216,7 @@ def items(store, season):
         missing_positive = missing_observations(raw)
         fields = set(active) | missing_positive
         if snap:
-            check = player_preview(snap, pos)
+            check = player_preview(snap, pos, rules)
             fields.update(check['pending'] + check['unresolved'])
         for k, v in provider.items():
             if (v is None and relevant(pos, k, provider)) or (k in TOUCHDOWNS and v is not None and float(v) and
@@ -302,7 +302,7 @@ def review_queue(store, season, change=None):
             key = (season, item['game'], item['player'])
             k = item['category']
             action = change.get('action')
-            if k not in BASE or action not in ('remove','dismiss','confirm','live','supplement'):
+            if k not in store.rules(season)['QB'] or action not in ('remove','dismiss','confirm','live','supplement'):
                 raise ValueError('Invalid review')
             values = read_row(store.db, key)
             if action == 'remove':

@@ -99,20 +99,20 @@ def test_super_bowl_rehearsal(tmp_path, monkeypatch):
         assert not tick()['attempted']
         assert games(store,YEAR)[0]['status']=='live'
         # Four solos and one recovery. Neither TD signal may contribute yet.
-        assert preview()[11] == Decimal('11.25')
+        assert preview()[11] == Decimal('10.00')
         feed.sacks = 1
         assert not tick()['attempted']
-        assert preview()[11] == Decimal('28.75')
+        assert preview()[11] == Decimal('22.50')
         assert store.standings(YEAR)==initial
 
         # Supply explicit reference zeroes for every other player on both teams.
         with reference.open('w', newline='') as stream:
             writer = csv.DictWriter(stream,fieldnames=['season','season_type','game_id',
-                                                       'player_id','team',*BASE])
+                                                       'player_id','team','def_fumbles_forced',*BASE])
             writer.writeheader()
             for player,team in store.db.execute(
                     "SELECT id,team FROM player WHERE season=? AND team IN ('PIT','ATL')",(YEAR,)):
-                stats = dict.fromkeys(BASE,0)
+                stats = dict.fromkeys([*BASE,'def_fumbles_forced'],0)
                 if player==POWER:
                     stats.update(def_tackles_solo=3, def_sacks=1, def_qb_hits=2,
                                  fumble_recovery_opp=1, def_tds=1)
@@ -137,7 +137,7 @@ def test_super_bowl_rehearsal(tmp_path, monkeypatch):
         feed.solo=5
         for _ in range(2):
             assert tick()['ok']
-            assert preview()[11]==Decimal('46.25')
+            assert preview()[11]==Decimal('40.00')
             assert store.standings(YEAR)==initial
         save(store,YEAR,dict(match,status='final'))
         options=dict(confirmed=True,coverage_reviewed=True,reason='Fictional box score verified')
@@ -154,15 +154,15 @@ def test_super_bowl_rehearsal(tmp_path, monkeypatch):
         assert store.standings(YEAR)==initial
         assert publish(store,YEAR,GAME,plan['token'],**options)['changed']==28
         final=store.standings(YEAR)
-        # 37 base = 5 solo points + 14 sack + 8 hits + 4 recovery + 6 TD.
+        # 32 base = 4 solo points + 10 sack + 8 hits + 4 recovery + 6 TD.
         # Participant 08 also owns the standard player and predicted PIT.
         expected={n:Decimal(0) for n in range(1,13)}
-        expected.update({3:4,7:4,8:Decimal('62.8125'),11:Decimal('46.25')})
+        expected.update({3:4,7:4,8:Decimal('55.00'),11:Decimal('40.00')})
         assert totals(final)==preview()==expected
-        assert final[0]['bonus']==12.5625 and final[1]['bonus']==0
+        assert final[0]['bonus']==11.00 and final[1]['bonus']==0
         assert publish(store,YEAR,GAME,inspect(store,YEAR,GAME)['token'],**options)['changed']==0
         decide('def_tackles_solo',8)
-        expected.update({8:Decimal('70.625'),11:52.5})
+        expected.update({8:Decimal('61.25'),11:45})
         assert tick()['ok']
         assert totals(store.standings(YEAR))==preview()==expected
         assert publish(store,YEAR,GAME,inspect(store,YEAR,GAME)['token'],**options)['changed']==0

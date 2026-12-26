@@ -17,3 +17,11 @@ Use an individual invitation link for participant access. Commissioners connect 
 ## Staging checks
 
 Use fictional invitations in separate browser profiles. Check invite isolation, replies, reactions, announcements, moderation and an expired invitation. Compare weekly scores and status labels on desktop and phone, then leave and reopen an unfinished entry. Verify locked receipts remain locked and standings are unchanged. Native pickers may display abbreviations without color.
+
+## New competitions from 2026
+
+The Rules page uses one point value per statistic. Receptions, solo tackles and assists earn 1 each. Sacks and defensive interceptions earn 10 each. Forced fumbles and passes defended earn 8 each. Tackles for loss earn 3, QB hits and recoveries earn 4 each. Thrown interceptions remain −2. Events stack independently. Existing saved scoring configurations and archived rules are preserved.
+
+Travis Hunter uses one roster ID with WR and DB eligibility. A standard offensive selection counts against the WR quota. A defensive selection fills a defensive slot. His scoring includes both sides in either slot. Resolve duplicate identities before publishing a pool.
+
+Use the staging historical preview to inspect forced-fumble coverage from nflverse (def_fumbles_forced). The postseason audit compares available BALLDONTLIE observations (forced_fumbles or fumbles_forced) against nflverse. Never infer a force from a recovery or a fumble lost. Check positive events against gamebooks before relying on the field. The historical preview and audits do not write competition scores.

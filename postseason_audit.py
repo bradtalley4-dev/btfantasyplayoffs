@@ -10,7 +10,7 @@ from diagnostic_jobs import Cancelled
 from identity import canonical
 from provider_diagnostic import number, reference
 from historical_comparison import compare_reference
-from scoring import BASE
+from scoring import BASE, FORCED
 from stat_controls import RECOVERY, TOUCHDOWNS
 from updates import HTTPSProvider
 
@@ -51,7 +51,7 @@ def audit(year, path, progress, client=None, source=None):
     client = client or Client()
     games = schedule(client, year)
     rows, events = [], []
-    fields = [k for k in BASE if k not in TOUCHDOWNS] + [k for group in TOUCHDOWNS.values() for k in group]
+    fields = [k for k in (*BASE,FORCED) if k not in TOUCHDOWNS] + [k for group in TOUCHDOWNS.values() for k in group]
     coverage = {k:dict(missing=0, zero=0, nonzero=0) for k in fields}
     for i, game in enumerate(games.values()):
         progress(phase='Player statistics', completed=i, total=len(games))

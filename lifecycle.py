@@ -1,6 +1,6 @@
 import json,time,re,math
 from scoring import ScoringStore,RULES,ROUNDS
-from backend import AFC,OFF,DEF,conf
+from backend import player_positions,AFC,OFF,DEF,conf
 from identity import canonical
 NFC=set('ARI ATL CAR CHI DAL DET GB LA LAR MIN NO NYG PHI SEA SF TB WAS'.split())
 class LifecycleStore(ScoringStore):
@@ -11,7 +11,9 @@ class LifecycleStore(ScoringStore):
   if not isinstance(y,str) or not re.fullmatch(r'\d{4}',y) or type(deadline) not in (int,float) or not time.time()<deadline<253402300799: raise ValueError('Invalid season or deadline')
   if len(teams)!=14 or len({canonical(t) for t in teams})!=14 or not set(teams)<=AFC|NFC: raise ValueError('Invalid NFL teams')
   if not players or any(not all(isinstance(p.get(k),str) and p[k].strip() for k in ('id','name','team','pos')) or p['team'] not in teams or p['pos'] not in set(OFF)|DEF for p in players): raise ValueError('Invalid player pool')
-  if any(not any(p['team']==t and p['pos'] in group for p in players) for t in teams for group in (OFF,DEF)): raise ValueError('Every team needs offense and defense')
+  if sum(len(player_positions(p['name'],p['pos']))>1 for p in players)>1:
+   raise ValueError('Resolve duplicate Travis Hunter identities before creating the season')
+  if any(not any(p['team']==t and any(pos in group for pos in player_positions(p["name"],p["pos"])) for p in players) for t in teams for group in (OFF,DEF)): raise ValueError('Every team needs offense and defense')
   self.create(y,deadline,teams,players)
  def catalog(self):
   return [dict(season=y,archived=bool(self.db.execute('SELECT 1 FROM archive WHERE id=?',(y,)).fetchone())) for y, in self.db.execute('SELECT id FROM season ORDER BY id DESC')]
@@ -19,7 +21,7 @@ class LifecycleStore(ScoringStore):
   from league import summaries
   self.state(y)
   extra=summaries(self,y)
-  return [dict(dict(id=i,name=n,team=t,pos=p,reference_games=g,reference_ppg=a),**extra.get(i,{})) for i,n,t,p,g,a in self.db.execute('SELECT p.id,p.name,p.team,p.pos,r.games,r.ppg FROM player p LEFT JOIN player_reference r ON p.season=r.season AND p.id=r.id WHERE p.season=?',(y,))]
+  return [dict(dict(id=i,name=n,team=t,pos=p,positions=player_positions(n,p),reference_games=g,reference_ppg=a),**extra.get(i,{})) for i,n,t,p,g,a in self.db.execute('SELECT p.id,p.name,p.team,p.pos,r.games,r.ppg FROM player p LEFT JOIN player_reference r ON p.season=r.season AND p.id=r.id WHERE p.season=?',(y,))]
  def archived(self,y): return bool(self.db.execute('SELECT 1 FROM archive WHERE id=?',(y,)).fetchone())
  def record(self,y,*args,**kwargs):
   return super().record(y,*args,**kwargs)

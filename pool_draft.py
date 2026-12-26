@@ -4,7 +4,7 @@ Requires commissioner review; never modifies the database.
 import argparse,csv,json
 from identity import canonical
 from league import PRACTICE
-from backend import AFC,OFF,DEF
+from backend import player_positions,AFC,OFF,DEF
 from lifecycle import NFC
 POSITIONS={p:p for p in (*OFF,*DEF)}
 POSITIONS.update({p:'RB' for p in ('HB','FB')})
@@ -71,9 +71,12 @@ def draft(season,week,schedule,rosters,bye_teams=(), *, seeds_path=None):
         if r['season']!=str(season) or r['week']!=str(week): continue
         t=canonical(r['team']); p=r['position'].strip().upper(); i=r['gsis_id'].strip(); n=r['full_name'].strip()
         if t not in teams or p in EXCLUDED: continue
+        if p=='ATH' and len(player_positions(n,p))==2: p='WR'
         if not i or not n or p not in POSITIONS:
             warnings.append({'name':n,'team':t,'reason':'Missing identity or ambiguous position','position':p}); continue
         candidate=dict(id=i,name=n,team=t,pos=POSITIONS[p],status=r['status'].strip().upper())
+        if len(player_positions(n,candidate['pos']))>1:
+            candidate['pos']='WR'
         if i in players and players[i]!=candidate: conflicts.add(i)
         players[i]=candidate
         if r['status'].strip().upper() not in ('ACT','ACTIVE'):
@@ -88,7 +91,7 @@ if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('season');p.add_argument('week',type=int);p.add_argument('schedule');p.add_argument('rosters');p.add_argument('--bye',nargs=2,default=[]);a=p.parse_args();print(json.dumps(draft(a.season,a.week,a.schedule,a.rosters,a.bye),indent=2))
 
 
-def download_draft(season, week, bye_teams=(), *, schedule_provider=None, roster_provider=None, stats_provider=None, seeds_provider=None):
+def download_draft(season, week, bye_teams=(), *, schedule_provider=None, roster_provider=None, stats_provider=None, seeds_provider=None, scoring_year=None):
     """Fetch fixed upstream URLs; injectable providers for offline tests."""
     from updates import HTTPSProvider
     from pathlib import Path
@@ -120,12 +123,27 @@ def download_draft(season, week, bye_teams=(), *, schedule_provider=None, roster
         if not result['players']: raise ValueError('No eligible players in selected roster snapshot')
         if stats_provider is not None:
             from pool_stats import enrich
-            stats=Path(tmp)/"stats.csv"; stats_provider.fetch(stats); enrich(result,stats)
+            stats=Path(tmp)/"stats.csv"; stats_provider.fetch(stats)
+            from scoring import new_season_rules
+            enrich(result,stats,scoring_rules=new_season_rules(scoring_year or season))
         return result
 
 def validate_feasibility(d):
     """Check exact standard quotas and spare power players in each conference."""
     teams=d['teams']; players=d['players']; positions=list(OFF)
+    # A two-way player can fill only one vacancy, including spare power slots.
+    if sum(len(player_positions(p.get('name',''),p['pos']))>1 for p in players)>1:
+        raise ValueError('Resolve duplicate Travis Hunter identities')
+    for i,player in enumerate(players):
+        options=player.get('_fixed') or player_positions(player.get('name',''),player['pos'])
+        if len(options)>1:
+            for pos in options:
+                try:
+                    validate_feasibility(dict(d,players=players[:i]+[dict(player,pos=pos,_fixed=[pos])]+players[i+1:]))
+                    return
+                except ValueError:
+                    pass
+            raise ValueError('Player pool cannot satisfy quotas without duplicate players')
     for conference in (AFC,NFC):
         ts=set(teams)&conference
         for group in (OFF,DEF):

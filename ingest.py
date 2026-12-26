@@ -15,6 +15,7 @@ def equivalent_stats(old, new):
         return False
 
 def ingest(store, season, path, *, partial=False, player_map=None):
+    fields=store.rules(season)["QB"]
     pool={p['id']:p for p in store.pool(season)}
     eligible={r[0] for r in store.db.execute("SELECT code FROM team WHERE season=?",(season,))}
     games={}; records={}; skipped=Counter()
@@ -34,7 +35,7 @@ def ingest(store, season, path, *, partial=False, player_map=None):
             p=player_id(row['player_id'],pool,player_map)
             if p not in pool: skipped['outside_pool']+=1; continue
             if pool[p]['team']!=row['team']: skipped['team_mismatch']+=1; continue
-            stats={k:float(row[k]) if (row[k] or '').strip() else None for k in BASE}
+            stats={k:float(row[k]) if (row.get(k) or '').strip() else None for k in fields}
             total=recovery(row)
             stats[RECOVERY]=float(total) if total is not None else None
             if not all(math.isfinite(v) for v in stats.values() if v is not None): raise ValueError('Nonfinite statistic')

@@ -33,6 +33,7 @@ def refresh(path, season, game, *, client=None):
             if len({r["player_id"] for r in accepted})!=len(accepted): raise ValueError("Duplicate player-game")
             from reliability import capture
             capture(review.db,season,game,rows,mapping,ref)
+            fields=s.rules(season)["QB"]
             changed=0
             for r in accepted:
                 p=r['player_id']; old=review.get(season,game,p,raw=True)
@@ -45,7 +46,7 @@ def refresh(path, season, game, *, client=None):
                     supplemental.update({k:v['supplement'] for k,v in old['disputes'].items()})
                     live={k:v for k,v in old['values'].items() if old['sources'][k]=='live'}
                     live.update({k:v['live'] for k,v in old['disputes'].items()})
-                live.update(r['stats'])
+                live.update({k:v for k,v in r['stats'].items() if k in fields})
                 result=evidence(live,supplemental,old,r.get('candidate_components',{}))
                 changed+=review.save_snapshot((season,game,p),old,result)
             return dict(official=False,game=game,provider_game=external,received=len(rows),matched=len(accepted),changed=changed,unresolved=unresolved,mapping_suggestions=suggestions(rows,ref,mapping),coverage_verified=False)
