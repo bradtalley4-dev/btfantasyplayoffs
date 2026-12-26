@@ -3,7 +3,7 @@ Requires commissioner review; never modifies the database.
 """
 import argparse,csv,json
 from identity import canonical
-from league import PRACTICE
+from league import PRACTICE, roster_status
 from backend import player_positions,AFC,OFF,DEF
 from lifecycle import NFC
 POSITIONS={p:p for p in (*OFF,*DEF)}
@@ -74,13 +74,13 @@ def draft(season,week,schedule,rosters,bye_teams=(), *, seeds_path=None):
         if p=='ATH' and len(player_positions(n,p))==2: p='WR'
         if not i or not n or p not in POSITIONS:
             warnings.append({'name':n,'team':t,'reason':'Missing identity or ambiguous position','position':p}); continue
-        candidate=dict(id=i,name=n,team=t,pos=POSITIONS[p],status=r['status'].strip().upper())
+        candidate=dict(id=i,name=n,team=t,pos=POSITIONS[p],status=roster_status(r))
         if len(player_positions(n,candidate['pos']))>1:
             candidate['pos']='WR'
         if i in players and players[i]!=candidate: conflicts.add(i)
         players[i]=candidate
         if r['status'].strip().upper() not in ('ACT','ACTIVE'):
-            warnings.append({'id':i,'name':n,'team':t,'reason':'Review roster status','status':r['status']})
+            warnings.append({'id':i,'name':n,'team':t,'reason':'Review roster status','status':candidate['status']})
     for i in sorted(conflicts):
         players.pop(i); warnings.append({'id':i,'reason':'Conflicting identity; excluded pending review'})
     for t in sorted(teams):

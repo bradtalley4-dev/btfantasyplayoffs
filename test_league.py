@@ -161,13 +161,25 @@ def test_isolated_preview(tmp_path,store):
     schedule=fixture('schedule',[['season','game_type','away_team','home_team'],
         *[[2025,'WC',a,b] for a,b in zip(teams[:12:2],teams[1:12:2])],
         [2025,'DIV','BUF','DEN'],[2025,'DIV','SF','SEA']])
-    roster=fixture('roster',[['season','week','team','gsis_id','full_name','position','status'],
-        *[[2025,18,t,t+p,t+p,p,'ACT'] for t in teams for p in ('QB','DE')]])
+    roster=fixture('roster',[['season','week','team','gsis_id','full_name','position','status','status_description_abbr'],
+        *[[2025,18,t,t+p,t+p,p,'RES' if t=='BUF' else 'ACT','PUP' if p=='DE' else ''] for t in teams for p in ('QB','DE')]])
     stats=fixture('weekly',[['season','season_type','game_id','week','player_id',*BASE],
         [2025,'REG','first',1,'BUFDE',*[int(k=='def_sacks') for k in BASE]]])
     data=league.historical_research(schedule_provider=schedule,roster_provider=roster,stats_provider=stats)
     assert data['forced_coverage']==dict(missing=1,zero=0,positive=0)
     assert len(data['players'])==28
+    assert data['warning_counts']=={'Review · PUP':1,'Review · RES':1}
+    assert {p['id']:p['status'] for p in data['players'] if p['status']}=={'BUFDE':'PUP','BUFQB':'RES'}
     assert next(p for p in data['players'] if p['id']=='BUFDE')['reference_ppg']==10
     assert store.dashboard('2099')==before
     assert len(store.catalog())==1
+
+
+def test_roster_reasons():
+    for detail,expected in [('Reserve/Injured','IR'),('Suspended','SUS'),
+                            ('Physically unable to perform','PUP'),('Reserve/Non-Football Injury','NFI'),
+                            ('Reserve','RES'),('Unknown','RES')]:
+        assert league.roster_status(dict(status='RES',status_description=detail))==expected
+    assert league.roster_status(dict(status='RES',status_description='Injured',status_description_abbr='SUS'))=='RES'
+    assert league.designation('INA')=='INA'
+    assert league.designation('RES')=='RES'

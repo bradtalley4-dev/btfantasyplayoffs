@@ -22,17 +22,37 @@ CREATE TABLE IF NOT EXISTS league_reaction(
  message INTEGER REFERENCES league_message(id), actor TEXT, emoji TEXT,
  PRIMARY KEY(message,actor));
 """
-CODES = ('IR','SUS','PUP','NFI','OUT','DOUB','QUES')
-DESIGNATIONS = {'RES':'IR','INJURED RESERVE':'IR','SUSPENDED':'SUS',
+RESERVE_CODES = ('IR','SUS','PUP','NFI','RES')
+CODES = RESERVE_CODES + ('INA','OUT','DOUB','QUES')
+DESIGNATIONS = {'RESERVE':'RES','INJURED RESERVE':'IR','SUSPENDED':'SUS',
                 'QUESTIONABLE':'QUES','DOUBTFUL':'DOUB','NON-FOOTBALL INJURY':'NFI',
-                'PHYSICALLY UNABLE TO PERFORM':'PUP','ACTIVE':'','ACT':'','INA':'',
-                'INACTIVE':'','HEALTHY':'','':''}
+                'PHYSICALLY UNABLE TO PERFORM':'PUP','ACTIVE':'','ACT':'',
+                'INACTIVE':'INA','HEALTHY':'','':''}
 PRACTICE = {'DEV','PS','PRA','PRACTICE SQUAD','PRACTICE_SQUAD','PSQ','PS-INJ'}
 
 
 def designation(value):
     key=(value or '').strip().upper()
     return key if key in CODES else DESIGNATIONS.get(key,'UNK')
+
+
+def roster_status(row):
+    """Keep exclusion codes intact and require explicit evidence for reserve subtypes."""
+    raw=row['status'].strip().upper()
+    if raw not in ('RES','RESERVE'):
+        return raw
+    aliases={'INJ':'IR','INJURED':'IR','SUSP':'SUS','NON FOOTBALL INJURY':'NFI',
+             'NON FOOTBALL ILLNESS':'NFI','NON FOOTBALL INJURY OR ILLNESS':'NFI'}
+    matches=set()
+    for field in ('status_description_abbr','status_description'):
+        detail=(row.get(field) or '').upper()
+        for sep in '/-_:':
+            detail=detail.replace(sep,' ')
+        detail=' '.join(detail.split()).removeprefix('RESERVE ').removeprefix('RES ')
+        code=aliases.get(detail,designation(detail))
+        if code in RESERVE_CODES and code!='RES':
+            matches.add(code)
+    return matches.pop() if len(matches)==1 else 'RES'
 
 
 def seed(db,season,players):
@@ -48,8 +68,9 @@ def summaries(store, season, detail=False):
     for pid,pos,roster,report,override,updated,week,raw,at in store.db.execute("""
         SELECT p.id,p.pos,l.roster,l.report,l.override,CASE WHEN l.override IS NULL THEN l.updated ELSE l.override_at END,l.report_week,l.weekly,l.imported
         FROM player p JOIN league_player l ON p.season=l.season AND p.id=l.player WHERE p.season=?""",(season,)):
-        status=override if override is not None else (roster if roster in ('IR','PUP','NFI','SUS') else report or roster or '')
-        item=dict(status=status,manual=override is not None,report_week=week,status_at=updated,research_at=at)
+        use_report=override is None and roster not in RESERVE_CODES and bool(report)
+        status=override if override is not None else (report if use_report else roster or '')
+        item=dict(status=status,manual=override is not None,report_week=week if use_report else None,status_at=updated,research_at=at)
         result[pid]=item
         if at is None:
             continue
