@@ -136,9 +136,10 @@ def refresh(store,season,kind,provider=None,*,automatic=False):
 def chat(store,season,token,admin,data):
     channel=data.get('channel','general')
     action=data.get('action','read')
+    reading=action in ('read','latest')
     db=store.db
-    with store.tx() if action!='read' else db:
-        if action=='read':
+    with db if reading else store.tx():
+        if reading:
             db.execute('BEGIN')
         if not admin:
             row=db.execute('SELECT name FROM invite WHERE season=? AND token_hash=?',
@@ -150,8 +151,13 @@ def chat(store,season,token,admin,data):
             raise ValueError('Unknown room')
         store.state(season)
         archived=store.archived(season)
-        if archived and action!='read':
+        if archived and not reading:
             raise ValueError('Archived chat is read-only')
+        reader=digest('chat-reader:'+season+('admin' if admin else 'invite:'+author))
+        def latest():
+            return dict(db.execute('SELECT channel,max(id) FROM league_message WHERE season=? AND body IS NOT NULL GROUP BY channel',(season,)))
+        if action=='latest':
+            return dict(reader=reader,latest=latest())
         room=(season,channel)
         mid=data.get('id')
         if action in ('pin','remove','react') or (action=='send' and mid is not None):
@@ -189,24 +195,24 @@ def chat(store,season,token,admin,data):
                 db.execute('INSERT OR REPLACE INTO league_reaction VALUES(?,?,?)',(mid,actor,emoji))
         elif action!='read':
             raise ValueError('Invalid chat action')
-        latest=dict(db.execute('SELECT channel,max(id) FROM league_message WHERE season=? AND body IS NOT NULL GROUP BY channel',(season,)))
         before=data.get('before')
         if before is not None and (type(before)!=int or not 0<before<2**63):
             raise ValueError('Invalid cursor')
         # Page through ordinary posts independently of the pinned section.
         messages=[]
-        for i,name,role,text,at,pin,parent in db.execute("""SELECT m.id,m.author,m.commissioner,m.body,m.sent,m.pinned,p.body
+        for i,name,role,text,at,pin,parent,reply_name,reply_admin in db.execute("""SELECT m.id,m.author,m.commissioner,m.body,m.sent,m.pinned,p.body,p.author,p.commissioner
             FROM league_message m LEFT JOIN league_message p ON m.parent=p.id
             WHERE m.season=? AND m.channel=? AND m.body IS NOT NULL AND
             ((m.pinned=0 AND m.id<?) OR (m.pinned=1 AND ? IS NULL))
             ORDER BY m.pinned DESC,m.id DESC LIMIT 71""",(*room,before or 2**63-1,before)):
             counts=dict(db.execute('SELECT emoji,count(*) FROM league_reaction WHERE message=? GROUP BY emoji',(i,)))
             messages.append(dict(id=i,name=name,admin=bool(role),body=text,at=at,pinned=bool(pin),
+                                 reply_name=('★ Commissioner' if reply_admin else reply_name) if parent else None,
                                  reply=parent[:110] if parent else None,reactions=counts))
         pinned=[m for m in messages if m['pinned']]
         posts=[m for m in messages if not m['pinned']]
         return dict(messages=pinned+posts[:60],cursor=posts[59]['id'] if len(posts)>60 else None,
-                    latest=latest,admin=admin,archived=archived)
+                    latest=latest(),reader=reader,admin=admin,archived=archived)
 
 
 def injury_loop(path,season,lock):
@@ -233,3 +239,24 @@ def injury_loop(path,season,lock):
             finally:
                 lock.release()
         time.sleep(3600)
+
+
+def historical_research(**sources):
+    """Build the staging preview without accessing the competition database."""
+    from lifecycle import LifecycleStore
+    from pool_draft import download_draft, DraftApproval
+    from updates import HTTPSProvider
+    sources.setdefault('stats_provider', HTTPSProvider(
+        'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2025.csv'))
+    draft=DraftApproval().preview(download_draft(2025,18,**sources))
+    store=LifecycleStore(':memory:')
+    try:
+        store.new_season('2026',time.time()+3600,draft['teams'],draft['players'])
+        detail=summaries(store,'2026',True)
+        players=[dict(id=p['id'],name=p['name'],team=p['team'],pos=p['pos'],**detail[p['id']])
+                 for p in draft['players']]
+        if not any(p.get('reference_games') for p in players):
+            raise ValueError('No matching 2025 regular-season games')
+        return dict(players=players,warnings=len(draft['warnings']))
+    finally:
+        store.db.close()

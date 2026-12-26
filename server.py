@@ -12,9 +12,9 @@ ROOT=Path(__file__).parent
 DEMO=os.environ.get('BT_DEMO','1')=='1'
 STAGING=os.environ.get('BT_STAGING_SECRET','')
 HTML=(ROOT/('index.html' if DEMO else 'production.html')).read_text()
+HTML=HTML.replace('/*LEAGUE_UI*/',(ROOT/'league.js').read_text())
 if os.environ.get('BT_MODE','staging')!='staging':
  HTML=HTML.replace('/*REHEARSAL_ENABLED*/true','false')
-HTML=HTML.replace('/*LEAGUE_UI*/',(ROOT/'league.js').read_text())
 POOLS=json.JSONDecoder().raw_decode(HTML.split('const POOLS=',1)[1].lstrip())[0] if DEMO else {}
 DB=os.environ.get('BT_DB',str(ROOT/'competition.db'))
 ADMIN=os.environ.get('BT_ADMIN','')
@@ -76,7 +76,8 @@ class Handler(BaseHTTPRequestHandler):
    self.reply(429,{'error':'Too many requests; retry later'}); return
   audit_request=post and self.path=='/api/admin/postseason-audit'
   rehearsal_request=post and self.path=='/api/admin/rehearsal'
-  s=None if audit_request or rehearsal_request else Store(DB)
+  preview_request=post and self.path=='/api/admin/research-preview'
+  s=None if audit_request or rehearsal_request or preview_request else Store(DB)
   try:
    auth=self.headers.get('X-BT-Authorization',self.headers.get('Authorization','')); token=auth[7:] if auth.startswith('Bearer ') else ''
    if len(token)>512 or not token.isascii(): raise PermissionError('Invalid credential')
@@ -88,7 +89,17 @@ class Handler(BaseHTTPRequestHandler):
     d=json.loads(self.rfile.read(n));
     if not isinstance(d,dict): raise ValueError('Invalid body')
    else: d={}
-   if self.path=='/api/league/chat' and post:
+   if preview_request:
+    if os.environ.get('BT_MODE','staging')!='staging' or not ADMIN or not hmac.compare_digest(token,ADMIN):
+     raise PermissionError('Staging commissioner required')
+    from league import historical_research
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): raise ValueError('Another refresh is running')
+    try:
+     try: report=historical_research()
+     except OSError: raise ValueError('Historical data unavailable. Try again later.') from None
+     self.reply(200,report)
+    finally: DIAGNOSTIC_LOCK.release()
+   elif self.path=='/api/league/chat' and post:
     import league
     if not LIMITER.allow(('chat',digest(token))):
      self.reply(429,{'error':'Too many requests. Retry later.'}); return

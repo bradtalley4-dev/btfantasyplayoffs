@@ -39,14 +39,15 @@ async function study(y){
  const {players}=await api('/api/research/'+y);
  return POOLS[y].map(p=>researchRow({...p,...(Object.hasOwn(players,p.id)?players[p.id]:{})}));
 }
-async function research(root,y){
+async function research(root,y,preview=null){
  root.innerHTML='<h2>Player research</h2><p>Loading player records…</p>';
- const players=await study(y);
+ const players=preview?preview.players.map(researchRow):await study(y);
  if(!root.isConnected)return;
  const chosen=new Set();
  let sort=1, direction=-1;
  const filter=(id,title,list)=>`<select aria-label="${title}" id="${id}"><option value="">All ${title}</option>${list.map(v=>'<option>'+esc(v)+'</option>').join('')}</select>`;
  root.innerHTML=`<h2>Player research · ${esc(y)}</h2><section class="panel">
+ ${preview?'<p><strong>Historical preview · 2026 default scoring</strong> · Week 18 rosters · '+preview.warnings+' roster warnings · No competition changes</p>':''}
  <p>Regular season under this competition’s rules. Averages use recorded games, including partial scores (*). Missing weeks are excluded. Power average adds 25%.</p>${statusNote}
  <div class="league-tools"><input id="look" type="search" placeholder="Search players">
  ${filter('teamFilter','teams',[...new Set(players.map(p=>p.team))].sort())}
@@ -81,7 +82,7 @@ async function research(root,y){
  }
  root.querySelector('section').oninput=draw;
  $('compare').onclick=()=>profile([...chosen]);
- $('resetStudy').onclick=render;
+ $('resetStudy').onclick=preview?()=>research(root,y,preview):render;
  draw();
 }
 
@@ -111,18 +112,19 @@ function leagueChat(root,season){
    const r=await api('/api/league/chat',{season,channel,action,before,...extra},token);
    if(!root.isConnected)return;
    if(action==='send'){input.value='';reply(null)}
-   const key='league-read-'+season+'-';
+   const key='league-read-'+r.reader+'-';
    let lastRead={};
    try{
-    if(!before)localStorage.setItem(key+channel,r.latest[channel]||0);
+    if(!before&&!document.hidden)localStorage.setItem(key+channel,r.latest[channel]||0);
     for(const c of ['general','announcements'])lastRead[c]=Number(localStorage.getItem(key+c));
    }catch{}
+   showUnread(r);
    $('rooms').innerHTML=['general','announcements'].map((c,i)=>
     `<button data-room="${c}" aria-pressed="${c===channel}">${i?'Announcements':'General'}${r.latest[c]>lastRead[c]?' • New':''}</button>`).join('');
    form.hidden=!!before||r.archived||(!r.admin&&channel==='announcements');
    $('chatInfo').textContent=before?'Reading older messages':r.archived?'Archived · read only':form.hidden?'Only the commissioner can post announcements.':'Private to this season · Newest first';
-   const items=r.messages.map(m=>`<article><strong>${m.admin?'★ Commissioner':esc(m.name)+' · Participant'}</strong> · ${leagueTime(m.at)} ${m.pinned?' · Pinned':''}
-    ${m.reply?'<blockquote>'+esc(m.reply)+'</blockquote>':''}<p>${esc(m.body)}</p>
+   const items=r.messages.map(m=>`<article class="${m.pinned?'chat-pin':''}"><strong>${m.admin?'★ Commissioner':esc(m.name)+' · Participant'}</strong> · ${leagueTime(m.at)} ${m.pinned?' · 📌 Pinned':''}
+    ${m.reply?'<blockquote><strong>'+esc(m.reply_name)+'</strong><br>'+esc(m.reply)+'</blockquote>':''}<p>${esc(m.body)}</p>
     <div class="league-tools" data-id="${m.id}">${['👍','😂','🏈'].map(icon=>`<button data-emoji="${icon}" ${r.archived?'disabled':''}>${icon} ${m.reactions[icon]||''}</button>`).join('')}
     ${!form.hidden?'<button data-do="reply">Reply</button>':''}
     ${r.admin&&!r.archived?`<button data-do="pin">${m.pinned?'Unpin':'Pin'}</button><button data-do="remove">Remove</button>`:''}</div></article>`).join('');
@@ -222,6 +224,27 @@ loadAdmin=async function(){
   $('infoPlayer').replaceChildren(...POOLS[season].filter(p=>(p.team+' '+p.name).toLowerCase().includes($('infoSearch').value.toLowerCase())).map(p=>new Option(p.team+' · '+p.name+' · '+p.pos,p.id)));
   show();
  }
+ if(/*REHEARSAL_ENABLED*/true){
+  const button=document.createElement('button');
+  button.textContent='Preview 2025 players with 2026 scoring';
+  button.onclick=async()=>{
+   box.inert=true;$('infoResult').textContent='Loading historical rosters and scores…';
+   try{
+    const data=await api('/api/admin/research-preview',{},adminKey);
+    if(!box.isConnected)return;
+    $('infoResult').textContent='';
+    const modal=document.createElement('dialog');
+    modal.className='league-profile history-study';
+    modal.innerHTML='<form method="dialog"><button>Close preview</button></form><div></div>';
+    modal.onclose=()=>modal.remove();
+    document.body.append(modal);
+    modal.showModal();
+    await research(modal.lastElementChild,'2025',data);
+   }catch(e){if(box.isConnected)$('infoResult').textContent=e.message}
+   finally{box.inert=false}
+  };
+  box.append(button);
+ }
  $('infoSearch').oninput=fill;$('infoPlayer').onchange=show;fill();
  box.onclick=async e=>{
   const action=e.target.dataset.task;
@@ -256,3 +279,33 @@ async function syncAvailability(){
 }
 window.addEventListener('focus',syncAvailability);
 setInterval(syncAvailability,60000);
+
+function showUnread(report){
+ const badge=$('chatNew');
+ if(!badge)return;
+ try{
+  badge.hidden=!Object.entries(report.latest).some(([room,id])=>
+   id>Number(localStorage.getItem('league-read-'+report.reader+'-'+room)));
+ }catch{badge.hidden=true}
+}
+let lastChatCheck=null;
+async function checkUnread(){
+ const token=adminKey||inviteToken, season=$('year').value;
+ if(!token||!season||document.hidden||page==='League chat'){lastChatCheck=null;return}
+ const now=Date.now();
+ if(lastChatCheck?.admin===!!adminKey&&lastChatCheck.season===season&&now-lastChatCheck.at<15000){
+  if(lastChatCheck.report)showUnread(lastChatCheck.report);
+  return;
+ }
+ const check=lastChatCheck={admin:!!adminKey,season,at:now};
+ try{
+  const report=await api('/api/league/chat',{season,action:'latest'},token);
+  if(check===lastChatCheck&&token===(adminKey||inviteToken)&&season===$('year').value&&page!=='League chat'){
+   check.report=report;
+   showUnread(report);
+  }
+ }catch{if(check===lastChatCheck&&$('chatNew'))$('chatNew').hidden=true}
+}
+new MutationObserver(checkUnread).observe($('nav'),{childList:true});
+setInterval(checkUnread,15000);
+document.addEventListener('visibilitychange',checkUnread);

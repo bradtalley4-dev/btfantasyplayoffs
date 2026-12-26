@@ -132,3 +132,41 @@ def test_pre_league_database(tmp_path):
         assert not s.db.execute('PRAGMA foreign_key_check').fetchall()
         assert s.db.execute('PRAGMA integrity_check').fetchone()==('ok',)
         s.db.close()
+
+
+def test_reply_identity_and_badges(store):
+    token=store.invite('2099','Taylor')
+    def send(admin=False,**data):
+        return league.chat(store,'2099',token,admin,data)
+    first=send(action='send',body='hello',name='Fake')['messages'][0]
+    assert first['name']=='Taylor'
+    reply=send(True,action='send',id=first['id'],body='Welcome')['messages'][0]
+    assert reply['reply_name']=='Taylor' and reply['admin']
+    status=send(action='latest')
+    assert 'messages' not in status and status['latest']['general']==reply['id']
+    assert status['reader']!=send(True,action='latest')['reader']
+    assert send(True,action='remove',id=first['id'])['messages'][0]['reply_name'] is None
+    with pytest.raises(PermissionError):
+        league.chat(store,'2099','invalid',False,dict(action='latest'))
+
+
+def test_isolated_preview(tmp_path,store):
+    before=store.dashboard('2099')
+    def fixture(name,rows):
+        path=tmp_path/name
+        with path.open('w') as f:
+            csv.writer(f).writerows(rows)
+        return FileProvider(path)
+    teams='BUF NE JAX LAC HOU PIT GB CHI LAR CAR PHI SF DEN SEA'.split()
+    schedule=fixture('schedule',[['season','game_type','away_team','home_team'],
+        *[[2025,'WC',a,b] for a,b in zip(teams[:12:2],teams[1:12:2])],
+        [2025,'DIV','BUF','DEN'],[2025,'DIV','SF','SEA']])
+    roster=fixture('roster',[['season','week','team','gsis_id','full_name','position','status'],
+        *[[2025,18,t,t+p,t+p,p,'ACT'] for t in teams for p in ('QB','DE')]])
+    stats=fixture('weekly',[['season','season_type','game_id','week','player_id',*BASE],
+        [2025,'REG','first',1,'BUFDE',*[int(k=='def_sacks') for k in BASE]]])
+    data=league.historical_research(schedule_provider=schedule,roster_provider=roster,stats_provider=stats)
+    assert len(data['players'])==28
+    assert next(p for p in data['players'] if p['id']=='BUFDE')['reference_ppg']==14
+    assert store.dashboard('2099')==before
+    assert len(store.catalog())==1
