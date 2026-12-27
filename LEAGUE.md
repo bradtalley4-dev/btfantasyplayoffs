@@ -49,3 +49,9 @@ New staging rehearsals check the nflverse weekly file every 15 minutes after the
 The report compares available scoring fields for unique team and normalized name pairs against the most recent postgame sample. Missing values stay unavailable. The list includes differences involving nonzero values on nflverse rows, including unmatched nflverse players. Review touchdown candidates separately. Results are stored only in the rehearsal database and exported under verification. No score or review record is published.
 
 New roster imports provisionally interpret R01 as IR, R04 as PUP and R48 as IR-R. These are observed associations. Unconfirmed reserve codes remain RES. An incompatible current report goes to review. Commissioner choices take precedence.
+
+## Participant entry rehearsal
+
+On staging, open Commissioner → Competition → Availability and research → Start entry rehearsal. Keep the commissioner tab open. Open Practice Alex and Practice Jordan in separate tabs. Each private link resumes its own draft or locked receipt. The links share one temporary chat and expire after two hours or on server restart. Starting another rehearsal creates a separate pair. Up to five pairs can be active.
+
+The roster comes from the 2025 Week 18 historical preview and uses the 2026 scoring rules. Availability is historical. Try Travis Hunter in either role, verify the other slot disables him, choose 14 standard offensive players (3 QB, 4 RB, 5 WR, 2 TE), 14 defenders, four Power Players and both conference champions. Wait for Draft saved before reloading. Confirm the injury warning and review the receipt after submission. Send a message as Alex and check it as Jordan. No invitations are sent externally and no picks, chat or scores enter the competition database.

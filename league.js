@@ -244,6 +244,26 @@ loadAdmin=async function(){
  }
  if(/*REHEARSAL_ENABLED*/true){
   const button=document.createElement('button');
+  const practice=document.createElement('section');
+  practice.innerHTML='<h3>Participant entry rehearsal</h3><p>Use the 2025 playoff teams and Week 18 rosters with 2026 scoring. Two private links share a practice chat. Drafts, submissions and messages are isolated and expire after two hours or a server restart.</p><button type="button">Start entry rehearsal</button><div role="status"></div>';
+  const launch=practice.querySelector('button'), links=practice.lastElementChild;
+  launch.onclick=async()=>{
+   launch.disabled=true;
+   links.textContent='Loading historical players and weekly scores…';
+   try{
+    const r=await api('/api/admin/entry-rehearsal',{},adminKey);
+    links.textContent=r.players+' players · Expires '+leagueTime(r.deadline)+' · Keep this page open or save both links privately.';
+    for(const invite of r.invitations){
+     const line=document.createElement('p'),link=document.createElement('a');
+     link.href='/#practice='+encodeURIComponent(invite.token);
+     link.target='_blank';link.rel='noopener noreferrer';
+     link.textContent='Open as '+invite.name;
+     line.append(link);links.append(line);
+    }
+    launch.hidden=true;
+   }catch(e){links.textContent=e.message;launch.disabled=false}
+  };
+  box.append(practice);
   button.textContent='Preview 2025 players with 2026 scoring';
   button.onclick=async()=>{
    box.inert=true;$('infoResult').textContent='Loading historical rosters and scores…';

@@ -72,15 +72,23 @@ class Handler(BaseHTTPRequestHandler):
     self.send_response(401); self.send_header('WWW-Authenticate','Basic realm="Private staging"'); self.send_header('Cache-Control','no-store'); self.end_headers(); return
   if not post and self.path=='/':
    b=HTML.encode(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b); return
+  practice=self.path.startswith('/practice/api/')
+  if practice:
+   self.path=self.path[len('/practice'):]
   if self.path!='/api/league/chat' and (post or self.path.startswith('/api/admin/') or self.path in ('/api/me','/api/draft')) and not LIMITER.allow(self.client_address[0]):
    self.reply(429,{'error':'Too many requests; retry later'}); return
   audit_request=post and self.path=='/api/admin/postseason-audit'
   rehearsal_request=post and self.path=='/api/admin/rehearsal'
-  preview_request=post and self.path=='/api/admin/research-preview'
-  s=None if audit_request or rehearsal_request or preview_request else Store(DB)
+  preview_request=post and self.path in ('/api/admin/research-preview','/api/admin/entry-rehearsal')
+  s=None if practice or audit_request or rehearsal_request or preview_request else Store(DB)
   try:
    auth=self.headers.get('X-BT-Authorization',self.headers.get('Authorization','')); token=auth[7:] if auth.startswith('Bearer ') else ''
    if len(token)>512 or not token.isascii(): raise PermissionError('Invalid credential')
+   if practice:
+    if os.environ.get('BT_MODE','staging')!='staging' or DEMO:
+     raise PermissionError('Staging only')
+    import entry_rehearsal
+    s=entry_rehearsal.connect(self.path,post,token)
    if post:
     if self.headers.get_content_type()!='application/json': raise ValueError('JSON required')
     if self.headers.get('Transfer-Encoding'): raise ValueError('Transfer encoding unsupported')
@@ -95,7 +103,13 @@ class Handler(BaseHTTPRequestHandler):
     from league import historical_research
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): raise ValueError('Another refresh is running')
     try:
-     try: report=historical_research()
+     try:
+      if self.path=='/api/admin/entry-rehearsal':
+       if DEMO: raise PermissionError('Staging website required')
+       import entry_rehearsal
+       report=entry_rehearsal.start()
+      else:
+       report=historical_research()
      except OSError: raise ValueError('Historical data unavailable. Try again later.') from None
      self.reply(200,report)
     finally: DIAGNOSTIC_LOCK.release()

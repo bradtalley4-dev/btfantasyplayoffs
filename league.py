@@ -197,6 +197,8 @@ def chat(store,season,token,admin,data):
         if archived and not reading:
             raise ValueError('Archived chat is read-only')
         reader=digest('chat-reader:'+season+('admin' if admin else 'invite:'+author))
+        if hasattr(store,'rehearsal_folder'):
+            reader=digest('practice-reader:'+token)
         def latest():
             return dict(db.execute('SELECT channel,max(id) FROM league_message WHERE season=? AND body IS NOT NULL GROUP BY channel',(season,)))
         if action=='latest':
@@ -284,15 +286,20 @@ def injury_loop(path,season,lock,kind="injuries"):
         time.sleep(21600 if kind=="bdl-injuries" else 3600)
 
 
-def historical_research(**sources):
+def historical_pool(**sources):
     """Build the staging preview without accessing the competition database."""
-    from lifecycle import LifecycleStore
     from pool_draft import download_draft, DraftApproval
-    from backend import player_positions
     from updates import HTTPSProvider
     sources.setdefault('stats_provider', HTTPSProvider(
         'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2025.csv'))
     draft=DraftApproval().preview(download_draft(2025,18,scoring_year='2026',**sources))
+    return draft
+
+
+def historical_research(**sources):
+    from lifecycle import LifecycleStore
+    from backend import player_positions
+    draft=historical_pool(**sources)
     store=LifecycleStore(':memory:')
     try:
         store.new_season('2026',time.time()+3600,draft['teams'],draft['players'])
