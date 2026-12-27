@@ -137,7 +137,7 @@ def evaluate(pool, rows, approved, now):
             elif at is None or at>now:
                 review.append(dict(item,reason='Missing or future report date'))
             elif roster in RESERVES | {'RES'} and roster!=code and not (
-                    roster=='RES' and code in RESERVES or {roster,code}=={'IR','IR-R'}):
+                    roster=='RES' and code in RESERVES):
                 review.append(dict(item,reason='Conflicts with roster '+roster))
             elif now-at >= 30*DAY:
                 # The roster confirms reserve membership only, never a stale subtype.

@@ -196,3 +196,44 @@ def test_forced_audit(setup,tmp_path):
     assert report['forced_coverage']['fields']['defensive_forced_fumbles']=={'positive':1}
     assert report['forced_coverage']['fields']['forced_fumbles']=={'null':1}
     assert not db.exists()
+
+
+def test_staging_postgame_checks(setup,tmp_path,monkeypatch):
+    import rehearsal_verify as rv
+    from updates import FileProvider
+    db,clock,feed=setup
+    monkeypatch.setattr(rv,'time',SimpleNamespace(time=lambda:clock.now))
+    rec=rehearsal.Recorder(db)
+    rec.start(2025,17,'42')
+    path=tmp_path/'weekly.csv'
+    source=FileProvider(path)
+    rv.check(rec,source)
+    assert rec.status()[0]['verification'] is None
+    feed.status='Final'
+    rec.tick()
+    header='season,season_type,week,game_id,team,player_id,player_display_name,def_fumbles_forced,passing_yards\n'
+    a='2025,REG,17,2025_17_DEN_BUF,DEN,a,Test,1,0\n'
+    b='2025,REG,17,2025_17_DEN_BUF,BUF,b,Other,0,0\n'
+    path.write_text(header+a)
+    rv.check(rec,source)
+    assert rec.status()[0]['verification']['first'] is None
+    path.write_text(header+a+b)
+    clock.now+=899
+    rv.check(rec,source)
+    assert rec.status()[0]['verification']['attempts']==1
+    clock.now+=1
+    rec=rehearsal.Recorder(db)
+    rv.check(rec,source)
+    data=rec.status()[0]['verification']
+    assert data['first']==clock.now and data['report']['forces']==1
+    assert data['report']['matched']==1 and data['report']['compared']==1
+    assert any(d['field']=='def_fumbles_forced' and d['live'] is None for d in data['report']['differences'])
+    clock.now+=900
+    path.write_text(header+a+b+b)
+    rv.check(rec,source)
+    after=rec.status()[0]['verification']
+    assert after['state'].endswith('failed') and after['report']==data['report']
+    rec.stop(1)
+    clock.now+=900
+    rv.check(rec,source)
+    assert rec.status()[0]['verification']==after and not db.exists()

@@ -3,6 +3,8 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 import json
 import logging
+import threading
+import rehearsal_verify
 import sqlite3
 import time
 import zlib
@@ -115,7 +117,7 @@ class Recorder:
                     FROM sample WHERE session=?""",(sid,)).fetchone()
                 session = dict(row)
                 session['matchup'] = json.loads(session.pop('game'))
-                result.append(dict(session, **stats))
+                result.append(dict(session, verification=rehearsal_verify.status(db,sid), **stats))
             return result
 
     def tick(self, client=None):
@@ -189,7 +191,7 @@ class Recorder:
             handler.end_headers()
             handler.close_connection=True
             write=handler.wfile.write
-            header=dict(row,game=json.loads(row['game']),official=False,interval_seconds=INTERVAL,
+            header=dict(row,verification=rehearsal_verify.status(db,sid),game=json.loads(row['game']),official=False,interval_seconds=INTERVAL,
                         format_version=1,
                         player_updates='Apply player_updates by ID and remove disappeared IDs. Empty or failed samples do not advance the baseline.',
                         timestamps='UTC Unix seconds',changes=['player_id','field','before','after'])
@@ -214,6 +216,7 @@ class Recorder:
 
 def loop(database, stop):
     recorder = Recorder(database)
+    threading.Thread(target=rehearsal_verify.loop,args=(recorder,stop),daemon=True).start()
     while not stop.is_set():
         try:
             recorder.tick()

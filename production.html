@@ -195,7 +195,7 @@ render=function(){
   if(preview&&preview.enabled&&preview.revealed){
    let key=page==='Rounds'?['WC','DIV','CONF','SB'][round]:'total';
    let rows=preview.entries.slice().sort((a,b)=>a.ranks[key]-b.ranks[key]);
-   h+='<h2>Provisional standings — not official</h2><p>Partial scores may change. This preview may omit statistics or games; pending counts are not a completeness guarantee. Published scores are shown separately below.</p>'+table(['Rank','Participant','Points','Pending records'],rows.map(x=>[x.ranks[key],esc(x.name),fmt(Number(key==='total'?x.total:x.rounds[key])),x.pending_count]));
+   h+='<h2>Provisional standings — not official</h2><p><strong>Live scores are provisional.</strong> Forced fumbles, certain touchdowns and statistical corrections may be added during postgame verification. Scores may be incomplete even when no records are pending. Published scores appear below.</p>'+table(['Rank','Participant','Points','Pending records'],rows.map(x=>[x.ranks[key],esc(x.name),fmt(Number(key==='total'?x.total:x.rounds[key])),x.pending_count]));
   }
  }
  if(page==='Home'&&e.length){const summary=publishedLeader(e,d.leaders);h+='<div class="cards">'+card('Revealed entries',e.length)+card('Published leader',esc(summary.label))+card('Published points',summary.points===null?'—':fmt(summary.points))+'</div>';}
@@ -662,7 +662,7 @@ loadAdmin=async function(){
  panel.className='panel';
  panel.innerHTML=`<h2>Live Game Rehearsal</h2>
  <p>Staging only · Regular season · No changes to competition scores</p>
- <p>Start within 24 hours of kickoff. The server samples every five minutes while online, including 12 hours after the first final status, with a 48-hour limit. You can close this page. The five most recent reports are kept.</p>
+ <p>Start within 24 hours of kickoff. The server samples every five minutes while online, including 12 hours after the first final status, with a 48-hour limit. You can close this page. After Final, staging checks nflverse every 15 minutes until monitoring ends. Checks never publish scores. The five most recent reports are kept.</p>
  <label>Season <input type="number" min="2000" style="width:7em"></label>
  <label>Week <input type="number" min="1" max="18" style="width:5em"></label>
  <button>Find games</button>
@@ -723,6 +723,27 @@ loadAdmin=async function(){
     info.textContent='Started '+stamp(s.started)+' · '+s.attempts+' checks · '+s.errors+' errors · Last player data '+stamp(s.last_data);
     if(s.state==='running')info.textContent+=' · Next check '+stamp(s.due)+' · Ends by '+stamp(s.deadline);
     row.append(heading,info);
+    const v=s.verification;
+    const line=document.createElement('p');
+    line.textContent='nflverse · '+(!s.final_at?'Awaiting Final':s.state==='running'?'First check pending':'No automatic checks recorded');
+    if(v){
+     const active=s.state==='running';
+     line.textContent='nflverse · '+v.state+' · '+v.attempts+' checks · Last attempt '+stamp(v.last)+
+       (active&&v.due<s.deadline?' · Next '+stamp(v.due):'')+
+       (v.first?' · First observed '+stamp(v.first)+' ('+Math.round((v.first-s.final_at)/60)+' min after Final)':'');
+    }
+    row.append(line);
+    if(v?.report){
+     const r=v.report, detail=document.createElement('details');
+     const summary=document.createElement('summary');
+     summary.textContent='Last available comparison · '+stamp(r.observed)+' · '+r.matched+' player matches · '+r.differences.length+' differences';
+     detail.append(summary);
+     const note=document.createElement('p');
+     note.textContent=r.records+' nflverse records · '+r.live_records+' provider records · '+r.compared+' comparable values · '+r.forces+' reported forced fumbles · '+r.missing+' missing forced-fumble values. Matches use unique names within each team. Only differences involving a nonzero value on an nflverse row are listed. A dash means unavailable. No scores published.';
+     detail.append(note);
+     if(r.differences.length)detail.insertAdjacentHTML('beforeend',table(['Player','Statistic','Provider','nflverse'],r.differences.map(x=>[esc(x.team+' · '+x.player),esc(statLabel(x.field)),esc(x.live??'—'),esc(x.reference??'—')])));
+     row.append(detail);
+    }
     const save=document.createElement('button');
     save.textContent='Download JSON';
     save.onclick=()=>request('download',s.id);

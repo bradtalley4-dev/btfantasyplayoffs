@@ -5,7 +5,7 @@ function badge(p){
  const label=availabilityNames[p.status]+' · '+(p.manual?'Commissioner':p.injury_source|| (p.report_week?'Report week '+p.report_week:'Roster'))+' · Updated '+leagueTime(p.status_at);
  return `<span class="availability ${esc(p.status)}" title="${esc(label)}" aria-label="${esc(label)}">${esc(p.status)}</span>`;
 }
-const statusNote='<details><summary>Availability and scoring guide</summary><p>'+Object.entries(availabilityNames).map(([k,v])=>badge({status:k})+' '+v).join(' ')+'</p><p>Inactive players may return in a later week. Reports may be delayed. No label does not guarantee participation. All listed players remain selectable. Check before final submission. * Partial scores use only reported statistics.</p></details>';
+const statusNote='<details><summary>Availability and scoring guide</summary><p>'+Object.entries(availabilityNames).map(([k,v])=>badge({status:k})+' '+v).join(' ')+'</p><p>Roster-based IR, PUP and IR-R labels may be inferred from reserve codes. IR-R does not guarantee a return. Inactive players may return in a later week. Reports may be delayed. No label does not guarantee participation. All listed players remain selectable. Check before final submission. * Partial scores use only reported statistics.</p></details>';
 const scoreText=n=>n==null?'—':fmt(n);
 function researchRow(p){
  const weeks=[...(p.weekly||[])].sort((a,b)=>a.week-b.week);

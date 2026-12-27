@@ -183,3 +183,10 @@ def test_roster_reasons():
     assert league.roster_status(dict(status='RES',status_description='Injured',status_description_abbr='SUS'))=='RES'
     assert league.designation('INA')=='INA'
     assert league.designation('RES')=='RES'
+
+
+def test_inferred_reserve_codes():
+    for raw,expected in [('R01','IR'),('R04','PUP'),('R48','IR-R'),('R05','RES'),('R49','RES')]:
+        assert league.roster_status(dict(status='RES',status_description_abbr=raw))==expected
+        assert league.roster_status(dict(status='ACT',status_description_abbr=raw))=='ACT'
+    assert league.roster_status(dict(status='RES',status_description_abbr='R01',status_description='PUP'))=='RES'

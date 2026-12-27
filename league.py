@@ -37,6 +37,10 @@ def designation(value):
     return key if key in CODES else DESIGNATIONS.get(key,'UNK')
 
 
+# Provisional cross-provider mappings. Leave unconfirmed reserve codes generic.
+RESERVE_HINTS={'R01':'IR','R04':'PUP','R48':'IR-R'}
+
+
 def roster_status(row):
     """Keep exclusion codes intact and require explicit evidence for reserve subtypes."""
     raw=row['status'].strip().upper()
@@ -45,6 +49,9 @@ def roster_status(row):
     aliases={'INJ':'IR','INJURED':'IR','SUSP':'SUS','NON FOOTBALL INJURY':'NFI',
              'NON FOOTBALL ILLNESS':'NFI','NON FOOTBALL INJURY OR ILLNESS':'NFI'}
     matches=set()
+    hint=RESERVE_HINTS.get((row.get('status_description_abbr') or '').strip().upper())
+    if hint:
+        matches.add(hint)
     for field in ('status_description_abbr','status_description'):
         detail=(row.get(field) or '').upper()
         for sep in '/-_:':

@@ -41,3 +41,11 @@ After verifying coverage, set BT_BDL_INJURY_SEASON to the competition year to op
 Expand **Reserve code comparison** in the injury preview to see nflverse reserve codes and the corresponding BALLDONTLIE reports across all teams. The roster total includes players without an injury match. Counts describe observed reports and cannot establish official code definitions. Generic RES stays in place when the only supporting report is stale.
 
 On staging, use **Check forced fumbles** on a completed rehearsal that reached Final. This fetches fresh postgame statistics and looks for nflverse regular-season records for the same year, week and matchup. Player comparisons use a unique normalized name within the team. Check these identities manually. A missing weekly file can be retried later. Older rehearsal exports cannot show whether a raw provider field was absent or null. New samples include forced_coverage, and the postseason audit includes the same breakdown. A raw field containing "forc" is only a candidate. Only the two existing scoring aliases participate in scoring. Missing data does not mean zero.
+
+## Staging postgame timing
+
+New staging rehearsals check the nflverse weekly file every 15 minutes after the provider first reports Final or Final/OT, until monitoring stops or its deadline is reached. In Live Game Rehearsal, refresh status to see the first observation of records for both teams, the latest attempt and the last available comparison. First observation is an upper bound on availability, subject to polling, outages and restarts. It does not establish when corrections are final. Previous rehearsals cannot recover that timestamp.
+
+The report compares available scoring fields for unique team and normalized name pairs against the most recent postgame sample. Missing values stay unavailable. The list includes differences involving nonzero values on nflverse rows, including unmatched nflverse players. Review touchdown candidates separately. Results are stored only in the rehearsal database and exported under verification. No score or review record is published.
+
+New roster imports provisionally interpret R01 as IR, R04 as PUP and R48 as IR-R. These are observed associations. Unconfirmed reserve codes remain RES. An incompatible current report goes to review. Commissioner choices take precedence.
