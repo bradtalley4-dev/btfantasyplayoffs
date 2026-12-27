@@ -263,7 +263,7 @@ loadAdmin=async function(){
     launch.hidden=true;
    }catch(e){links.textContent=e.message;launch.disabled=false}
   };
-  box.append(practice);
+  box.append(practice,commissionerPractice());
   button.textContent='Preview 2025 players with 2026 scoring';
   button.onclick=async()=>{
    box.inert=true;$('infoResult').textContent='Loading historical rosters and scores…';
@@ -398,4 +398,60 @@ function renderInjuryReview(panel,r){
  }
  search.oninput=team.onchange=draw;
  draw();
+}
+
+function commissionerPractice(){
+ const box=document.createElement('section');
+ box.innerHTML='<h3>Commissioner rehearsal</h3><p>Walk through the 2025 playoffs with 2026 scoring and 12 generated entries. This simulation uses recorded postseason players and runs entirely outside your competition. Leaving this page resets the walkthrough.</p><button type="button">Start commissioner rehearsal</button><div aria-live="polite"></div>';
+ const start=box.querySelector('button'), view=box.lastElementChild;
+ start.onclick=async()=>{
+  start.disabled=true;
+  view.textContent='Checking 13 game results and recalculating scores…';
+  try{
+   const report=await api('/api/admin/commissioner-rehearsal',{},adminKey);
+   const actions=['Close practice entries','Reveal practice rosters','Publish Wild Card','Publish Divisional','Publish Conference Championships','Publish Super Bowl','Declare practice winner'];
+   const labels=['Entries open','Entries closed · Rosters private','Rosters revealed','Wild Card','Divisional','Conference Championships','Super Bowl','Final standings'];
+   const keys=['WC','DIV','CONF','SB'];
+   let step=0;
+   function show(){
+    const state=report.stages[Math.min(step-2,4)];
+    let h='<h4>Practice only · '+labels[step]+'</h4>';
+    if(step<2)h+='<p>12 entries submitted · '+report.players+' eligible players · Rosters hidden</p>';
+    if(step===7){
+     const winners=state.standings.filter(x=>x.rank===1);
+     h+='<h3>'+(winners.length>1?'Tied winners':'Winner')+' · '+winners.map(x=>esc(x.name)).join(' &amp; ')+' · '+fmt(winners[0].total)+' points</h3><p>All 13 results passed bracket checks. Final totals and bonuses match the independent calculation.</p>';
+     if(report.warnings.length)h+='<details><summary>Player coverage notes ('+report.warnings.length+')</summary>'+report.warnings.map(w=>'<p>'+esc(w)+'</p>').join('')+'</details>';
+    }
+    h+='<button type="button" data-next>'+(actions[step]||'Restart walkthrough')+'</button> ';
+    if(step)h+='<button type="button" data-prev>Previous step</button>';
+    if(state){
+     const played=keys.slice(0,step-2);
+     const current=state.games.filter(g=>g.round===played.at(-1));
+     if(current.length)h+='<p>'+current.map(g=>esc(g.away)+' '+g.away_score+' – '+esc(g.home)+' '+g.home_score).join(' · ')+'</p>';
+     if(step>=6)h+='<p>Correct predictions add 25% of that team’s Super Bowl player points, including Power Player boosts. Replay 01 picked both finalists.</p>';
+     h+=table(['Rank','Entry','AFC / NFC picks',...keys,'Bonus','Total'],state.standings.map(row=>{
+      const entry=state.entries.find(e=>e.name===row.name);
+      return [row.rank,esc(row.name),esc(entry.predictions.join(' / ')),...keys.map(k=>played.includes(k)?fmt(row.rounds[k]):'—'),step>=6?fmt(row.bonus):'—',fmt(row.total)];
+     }));
+     h+='<label>Inspect roster <select>'+state.entries.map((e,i)=>'<option value="'+i+'">'+esc(e.name)+'</option>').join('')+'</select></label><div data-roster></div>';
+    }
+    view.innerHTML=h;
+    view.querySelector('[data-next]').onclick=()=>{step=(step+1)%8;show()};
+    if(step)view.querySelector('[data-prev]').onclick=()=>{step--;show()};
+    if(state){
+     const select=view.querySelector('select');
+     select.onchange=()=>{
+      const players=state.entries[select.value].players;
+      view.querySelector('[data-roster]').innerHTML=table(['Player','Team','Pos','Role',...keys,'Bonus'],players.map(p=>[
+       esc(p.name),esc(p.team),esc(p.pos),p.kind==='power'?'Power ×1.25':'Standard',
+       ...p.scores.map((v,i)=>i<step-2?fmt(v):'—'),step>=6?fmt(p.bonus):'—']));
+     };
+     select.onchange();
+    }
+   }
+   show();
+   start.hidden=true;
+  }catch(e){view.textContent=e.message;start.disabled=false}
+ };
+ return box;
 }

@@ -1,0 +1,43 @@
+import pytest
+from cloud_replay import replay
+from commissioner_rehearsal import write_rows
+from scoring import BASE, FORCED
+from updates import FileProvider
+
+
+def test_walkthrough(tmp_path):
+    schedule, stats = [], []
+    for week, (rnd, pairs) in enumerate([
+        ('WC','BUF-NE CIN-PIT HOU-JAX SF-LAR GB-CHI TB-CAR'),
+        ('DIV','BUF-KC CIN-HOU SF-SEA GB-TB'),
+        ('CON','BUF-CIN SF-GB'), ('SB','BUF-SF')],19):
+        for pair in pairs.split():
+            away, home = pair.split('-')
+            row = dict(season=2025, week=week, game_id=f'2025_{week}_{away}_{home}')
+            schedule.append(dict(**row, game_type=rnd, away_team=away, home_team=home,
+                                 away_score=21, home_score=10, result=-11))
+            for team, opponent in [(away,home),(home,away)]:
+                for i,pos in enumerate(['QB','RB','WR','TE','DB','DL']):
+                    values = dict.fromkeys(BASE,0)
+                    values.update(receptions=1,def_sacks=1,def_fumbles_forced=1,
+                                  fumble_recovery_own=1)
+                    stats.append(dict(**row, **values, team=team, opponent_team=opponent,
+                                      season_type='POST', position=pos, player_id=f'{team}{i}'))
+    sp,pp = tmp_path/'s.csv',tmp_path/'p.csv'
+    write_rows(sp,schedule)
+    write_rows(pp,stats)
+    def run():
+        return replay(FileProvider(sp),FileProvider(pp),2025,commissioner=True)
+    steps=run()['stages']
+    assert [len(s['games']) for s in steps]==[0,6,10,12,13]
+    assert all(len(s['entries'])==12 for s in steps)
+    assert not any(r['total'] for r in steps[0]['standings'])
+    assert not any(r['bonus'] for s in steps[:-1] for r in s['standings'])
+    alex=next(e for e in steps[-1]['entries'] if e['name']=='Replay 01')
+    assert len(alex['players'])==32
+    assert alex['bonus']==alex['rounds']['SB']/4>0
+    assert {p['scores'][3] for p in alex['players'] if p['kind']=='standard'}=={0,23}
+    stats[0][FORCED]=''
+    write_rows(pp,stats)
+    with pytest.raises(ValueError,match='reconciliation'):
+        run()

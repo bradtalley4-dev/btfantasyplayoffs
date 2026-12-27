@@ -79,7 +79,7 @@ class Handler(BaseHTTPRequestHandler):
    self.reply(429,{'error':'Too many requests; retry later'}); return
   audit_request=post and self.path=='/api/admin/postseason-audit'
   rehearsal_request=post and self.path=='/api/admin/rehearsal'
-  preview_request=post and self.path in ('/api/admin/research-preview','/api/admin/entry-rehearsal')
+  preview_request=post and self.path in ('/api/admin/research-preview','/api/admin/entry-rehearsal','/api/admin/commissioner-rehearsal')
   s=None if practice or audit_request or rehearsal_request or preview_request else Store(DB)
   try:
    auth=self.headers.get('X-BT-Authorization',self.headers.get('Authorization','')); token=auth[7:] if auth.startswith('Bearer ') else ''
@@ -104,7 +104,11 @@ class Handler(BaseHTTPRequestHandler):
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): raise ValueError('Another refresh is running')
     try:
      try:
-      if self.path=='/api/admin/entry-rehearsal':
+      if self.path=='/api/admin/commissioner-rehearsal':
+       if DEMO: raise PermissionError('Staging website required')
+       import commissioner_rehearsal
+       report=commissioner_rehearsal.start()
+      elif self.path=='/api/admin/entry-rehearsal':
        if DEMO: raise PermissionError('Staging website required')
        import entry_rehearsal
        report=entry_rehearsal.start()

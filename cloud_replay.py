@@ -9,12 +9,13 @@ from lifecycle import LifecycleStore
 from maintenance import inspect_coverage
 from updates import FileProvider
 from ingest import ingest
+from stat_controls import recovery, RECOVERY
 from nflverse import schedule
 from integrity import review
 from scoring import BASE, ROUNDS
 POS={**{p:p for p in OFF},**{p:'DL' for p in ('DE','DT','NT','DL')},**{p:'LB' for p in ('LB','OLB','MLB','ILB')},**{p:'DB' for p in ('CB','FS','SS','S','SAF','DB')}}
 
-def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, exercise_hybrid=False):
+def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, exercise_hybrid=False, commissioner=False):
     y=str(year)
     with tempfile.TemporaryDirectory() as tmp:
         sp,pp=Path(tmp)/'schedule.csv',Path(tmp)/'stats.csv'
@@ -30,7 +31,15 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, e
             if p in pool and (pool[p]['team'],pool[p]['pos'])!=(t,pos): conflicts.add(p)
             pool[p]=item
         for p in conflicts: pool.pop(p,None)
-        players=sorted(pool.values(),key=lambda p:p['id']); rng=random.Random(42); s=LifecycleStore(str(Path(tmp)/'replay.db') if exercise_refresh or exercise_hybrid else ':memory:')
+        players=sorted(pool.values(),key=lambda p:p['id']); rng=random.Random(42)
+        store_type=LifecycleStore
+        if commissioner:
+            from commissioner_rehearsal import PracticeStore
+            if y!='2025' or exercise_refresh or exercise_hybrid:
+                raise ValueError('Expected 2025 practice replay')
+            store_type=PracticeStore
+            finalists={conf(canonical(r['team'])):canonical(r['team']) for r in rows if r['week']=='22'}
+        s=store_type(str(Path(tmp)/'replay.db') if exercise_refresh or exercise_hybrid else ':memory:')
         try:
             s.new_season(y,time.time()+3600,teams,players); entries=[]
             for i in range(12):
@@ -39,8 +48,14 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, e
                     for side,group in [('O',{pos}),('D',DEF)]: picks[t+'-'+side]=rng.choice([p['id'] for p in players if p['team']==t and p['pos'] in group])
                 for c in ('AFC','NFC'):
                     for side,group in [('O',OFF),('D',DEF)]: picks[c+'-'+side]=rng.choice([p['id'] for p in players if conf(p['team'])==c and p['pos'] in group and p['id'] not in picks.values()])
-                pred={c:rng.choice([t for t in teams if conf(t)==c]) for c in ('AFC','NFC')}; name=f'Replay {i+1:02}'; s.submit(s.invite(y,name),picks,pred); entries.append((name,picks,pred))
-            s.close(y); s.reveal(y)
+                pred={c:rng.choice([t for t in teams if conf(t)==c]) for c in ('AFC','NFC')}
+                if commissioner and i==0: pred=finalists.copy()
+                name=f'Replay {i+1:02}'; s.submit(s.invite(y,name),picks,pred); entries.append((name,picks,pred))
+            if commissioner:
+                from commissioner_rehearsal import stages
+                snapshots=stages(s,y,sp,rows,Path(tmp))
+            else:
+                s.close(y); s.reveal(y)
             refresh_check=None; hybrid_check=None
             if exercise_refresh:
                 from active_updates import refresh, refresh_schedule
@@ -69,7 +84,9 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, e
             for r in rows:
                 p=r['player_id']; info=pool.get(p)
                 if not info or info['team']!=canonical(r['team']): continue
-                idx=int(r['week'])-19; base=sum(D(r[k])*D(str(v)) for k,v in rules[info['pos']].items())
+                recovered=recovery(r)
+                if recovered is None: raise ValueError('Missing recovery data')
+                idx=int(r['week'])-19; base=sum(D(str(recovered) if k==RECOVERY else r[k])*D(str(v)) for k,v in rules[info['pos']].items())
                 for n,picks,pred in entries:
                     slot=next((k for k,v in picks.items() if v==p),None)
                     if slot is None: continue
@@ -80,5 +97,9 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, e
                 if [D(str(x['rounds'][r])) for r in ROUNDS]+[D(str(x['bonus'])),D(str(x['total']))]!=e+[sum(e)]: raise ValueError('Reference score mismatch')
             check=review(s,y)
             if not check['ready']: raise ValueError('Bracket reconciliation failed: '+str(check['errors']))
+            if commissioner:
+                if snapshots[-1]['standings']!=first: raise ValueError('Round publication mismatch')
+                s.archive_season(y,True)
+                return dict(stages=snapshots,warnings=check['warnings'],players=len(players))
             return dict(year=year,matched_games=13,entries=len(entries),eligible_players=len(players),excluded_conflicting_players=len(conflicts),import_report=report,repeat_import_unchanged=True,reference_scores_match=True,bracket_check=check,standings=first,official_database_changed=False,provider_accuracy_verified=False,active_refresh_check=refresh_check,hybrid_check=hybrid_check if exercise_hybrid else None)
         finally: s.db.close()

@@ -53,6 +53,10 @@ def test_practice_http(tmp_path,monkeypatch):
         try:
             start='/api/admin/entry-rehearsal'
             prefix='/practice/api/'
+            tour='/api/admin/commissioner-rehearsal'
+            monkeypatch.setattr('commissioner_rehearsal.start',lambda: dict(players=462))
+            call(tour,'bad',{},403)
+            assert call(tour,'secret',{})==dict(players=462)
             call(start,'bad',{},403)
             data=call(start,'secret',{})
             a,b=[i['token'] for i in data['invitations']]
@@ -76,6 +80,7 @@ def test_practice_http(tmp_path,monkeypatch):
             chat=call(prefix+'league/chat',b,dict(season='2026'))
             assert chat['messages'][0]['name']=='Practice Alex'
             monkeypatch.setenv('BT_MODE','production')
+            call(tour,'secret',{},403)
             call(start,'secret',{},403)
             call(prefix+'me',a,status=403)
             monkeypatch.setenv('BT_MODE','staging')
