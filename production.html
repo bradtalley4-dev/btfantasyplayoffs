@@ -38,6 +38,11 @@ body{background:#f0f3f7;color:var(--ink);line-height:1.5}header{background:linea
  .availability:not([class='availability ']){font-weight:700}
 .availability.RES,.availability.INA,.availability.IR,.availability.OUT,.availability.NFI,.availability.PUP,.availability.SUS{color:#b21c2d}
 .availability.IR-R,.availability.DOUB{color:#a54000}.availability.QUES{color:#785800}.availability.UNK{color:#576579}
+#injuryReview{min-width:0;overflow-wrap:anywhere}
+#injuryReview summary{padding:10px 0;cursor:pointer;font-weight:600}
+#injuryReview article{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px;padding:12px 0;border-top:1px solid #dae3ee;white-space:normal}
+#injuryReview article>div{min-width:0}
+#injuryReview input,#injuryReview select{max-width:100%}
 span.availability{display:inline-block;background:#fff4ea;border-radius:5px;padding:2px 6px;margin-left:5px}
 .league-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
 .league-tools>*{max-width:100%}.league-tools button[aria-pressed=true]{background:#102641;color:white}

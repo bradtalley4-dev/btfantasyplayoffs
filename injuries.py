@@ -9,6 +9,7 @@ import time
 from backend import player_positions
 from identity import canonical
 from provider_diagnostic import normalize_position
+from provider_workflow import name_key, suffix_key
 
 CODES = {'IR':'IR','IR-R':'IR-R','PUP-R':'PUP','NFI-R':'NFI',
          'Out':'OUT','Doubtful':'DOUB','Questionable':'QUES','Suspended':'SUS'}
@@ -71,59 +72,85 @@ def latest_pool(year, provider=None):
     return pool, week
 
 
-def key(team, name):
-    return canonical(team), ''.join(c for c in name.casefold() if c.isalnum())
+def report_time(value):
+    try:
+        dt = datetime.fromisoformat(value.replace('Z','+00:00'))
+        return dt.timestamp() if dt.tzinfo else None
+    except (AttributeError,ValueError,OverflowError):
+        return None
 
 
 def evaluate(pool, rows, approved, now):
     index = defaultdict(list)
     for p in pool:
-        index[key(p['team'],p['name'])].append(p)
+        index[canonical(p['team']),suffix_key(p['name'])].append(p)
     teams = {k[0] for k in index}
     claimed = {v:k for k,v in approved.items()}
     ids = Counter(str(r['player']['id']) for r in rows)
     candidates = defaultdict(list)
-    review, accepted = [], {}
-    skipped = 0
+    review, accepted, excluded, expired, confirmed = [], {}, [], [], []
     for r in rows:
         p = r['player']
         team = canonical(p['team']['abbreviation'])
         pos = normalize_position(p.get('position_abbreviation'))
-        if team not in teams or p.get('position_abbreviation') in ('K','P','OT','OL','OG','C','G','LS','T'):
-            skipped += 1
-            continue
         name = (p['first_name']+' '+p['last_name']).strip()
         external = str(p['id'])
         item = dict(name=name,team=team,external=external,raw=r['status'],date=r.get('date'))
-        matches = index.get(key(team,name),[])
-        if len(matches)!=1 or pos not in matches[0]['positions']:
-            review.append(dict(item,reason='Unmatched or ambiguous name, team or position'))
+        if team not in teams or p.get('position_abbreviation') in ('K','P','OT','OL','OG','C','G','LS','T'):
+            excluded.append(dict(item,reason='Team or position outside pool'))
             continue
-        candidates[matches[0]['id']].append((item,r,matches[0]))
+        code = CODES.get(item['raw'])
+        at = report_time(item['date'])
+        if code and code not in RESERVES and at is not None and now-at >= 7*DAY:
+            expired.append(dict(item,reason='Temporary report at least seven days old'))
+            continue
+        base = suffix_key(name)
+        matches = index.get((team,base),[])
+        if not matches and external not in approved:
+            excluded.append(dict(item,reason='No roster name on this team'))
+            continue
+        if not base or len(matches)!=1:
+            review.append(dict(item,group='identity',reason='Ambiguous name or conflicting approved team'))
+            continue
+        candidates[matches[0]['id']].append((item,matches[0],pos,code,at,r.get('comment')))
     for pid, group in candidates.items():
-        for item,r,p in group:
+        for item,p,pos,code,at,comment in group:
             ext = item['external']
-            code = CODES.get(item['raw'])
-            try:
-                dt = datetime.fromisoformat(item['date'].replace('Z','+00:00'))
-                at = dt.timestamp() if dt.tzinfo else None
-            except (AttributeError,ValueError,OverflowError):
-                at = None
-            reason = None
+            base = suffix_key(item['name'])
+            names = {name_key(item['name']),name_key(p['name'])}
+            roster = p.get('roster')
             if len(group)!=1 or ids[ext]!=1 or not ext.isdigit() or approved.get(ext,pid)!=pid or claimed.get(pid,ext)!=ext:
-                reason = 'Conflicting player identity'
-            elif not code:
-                reason = 'Unknown designation'
-            elif at is None or not 0 <= now-at < (30 if code in RESERVES else 7)*DAY:
-                reason = 'Old, missing or future report date'
-            elif p.get('roster') in RESERVES | {'RES'} and p['roster']!=code and not (
-                    p['roster']=='RES' and code in RESERVES or {p['roster'],code}=={'IR','IR-R'}):
-                reason = 'Conflicts with roster '+p['roster']
-            if reason:
-                review.append(dict(item,reason=reason))
+                review.append(dict(item,group='identity',reason='Conflicting player identity'))
+                continue
+            if len(names)>1 and base not in names:
+                review.append(dict(item,group='identity',reason='Conflicting name suffixes'))
+                continue
+            if pos not in p['positions'] and {pos,*p['positions']}!={'DL','LB'}:
+                review.append(dict(item,group='identity',reason='Incompatible positions'))
+                continue
+            if not code:
+                review.append(dict(item,reason='Unknown designation'))
+            elif at is None or at>now:
+                review.append(dict(item,reason='Missing or future report date'))
+            elif roster in RESERVES | {'RES'} and roster!=code and not (
+                    roster=='RES' and code in RESERVES or {roster,code}=={'IR','IR-R'}):
+                review.append(dict(item,reason='Conflicts with roster '+roster))
+            elif now-at >= 30*DAY:
+                # The roster confirms reserve membership only, never a stale subtype.
+                if roster in RESERVES | {'RES'}:
+                    confirmed.append(dict(item,reason='Roster only · '+roster+' · older report withheld'))
+                else:
+                    review.append(dict(item,reason='Older reserve report without roster confirmation'))
             else:
-                accepted[pid] = dict(item,status=code,at=at,comment=(r.get('comment') or '')[:1500])
-    return dict(records=len(rows),skipped=skipped,review=review,matches=accepted,checked=now)
+                method = []
+                if len(names)>1:
+                    method.append('Suffix omitted')
+                if pos not in p['positions']:
+                    method.append('DL/LB position difference')
+                accepted[pid] = dict(item,status=code,at=at,comment=(comment or '')[:1500],
+                                     method=' · '.join(method),roster_name=p['name'])
+    return dict(records=len(rows),skipped=len(excluded),outside=excluded,expired=expired,
+                confirmed=confirmed,review=review,matches=accepted,checked=now)
 
 
 def snapshot(store, season):
@@ -175,6 +202,6 @@ def run(store, season, action, client=None, automatic=False, roster_provider=Non
                     result['review'].append(dict(new,reason='Older than saved report'))
                     result['matches'][pid] = old
                 elif not new:
-                    result['review'].append(dict(old,reason='No current match. Roster fallback applied'))
+                    result.setdefault('fallback',[]).append(dict(old,reason='No current match. Roster fallback applied'))
             store.db.execute('INSERT OR REPLACE INTO injury_snapshot VALUES (?,?)',(season,json.dumps(result)))
     return result

@@ -279,9 +279,7 @@ loadAdmin=async function(){
     $('infoResult').textContent='';
     const panel=$('injuryReview');
     if(!r.matches){panel.textContent='No saved injury report.';return}
-    const rows=Object.values(r.matches);
-    const group=(title,list)=>'<details><summary>'+title+' ('+list.length+')</summary>'+table(['Player','Team','Provider status','Report date','Decision'],list.map(i=>[esc(i.name),esc(i.team),esc(i.raw),esc(i.date||'Unknown'),esc(i.reason||i.status)+(i.comment?'<br>'+esc(i.comment):'')]))+'</details>';
-    panel.innerHTML='<p><strong>'+(r.preview?'Preview only · Week '+r.week:'Saved feed')+' · '+r.year+'</strong> · '+leagueTime(r.checked)+' · '+r.records+' reports · '+r.skipped+' outside scope</p>'+group('Review',r.review)+group('Matched',rows);
+    renderInjuryReview(panel,r);
     return;
    }
    POOLS[season]=await api('/api/pool/'+season);
@@ -340,3 +338,38 @@ async function checkUnread(){
 new MutationObserver(checkUnread).observe($('nav'),{childList:true});
 setInterval(checkUnread,15000);
 document.addEventListener('visibilitychange',checkUnread);
+
+function renderInjuryReview(panel,r){
+ const groups=[
+  ['Ambiguous player identity',r.review.filter(i=>i.group==='identity')],
+  ['Conflicting designations or dates',r.review.filter(i=>i.group!=='identity')],
+  ['Matched',Object.values(r.matches)],
+  ['Confirmed reserve · roster only',r.confirmed||[]],
+  ['Outdated temporary reports',r.expired||[]],
+  ['Outside player pool',r.outside||[]]
+ ];
+ if(r.fallback?.length)groups.push(['Previous reports no longer matched',r.fallback]);
+ const teams=[...new Set(groups.flatMap(([,items])=>items.map(i=>i.team)))].sort();
+ panel.innerHTML='<p><strong>'+(r.preview?'Preview only · Week '+r.week:'Saved feed')+' · '+r.year+'</strong> · '+leagueTime(r.checked)+' · '+r.records+' reports · '+r.review.length+' to review'+(!r.outside?' · '+r.skipped+' outside scope':'')+'</p>'+
+  '<div class="league-tools"><input type="search" aria-label="Search injury reports" placeholder="Search players"><select aria-label="Filter injury reports by team"><option value="">All teams</option>'+teams.map(t=>'<option>'+esc(t)+'</option>').join('')+'</select></div><div class="injury-groups"></div>';
+ const search=panel.querySelector('input'),team=panel.querySelector('select'),body=panel.lastElementChild;
+ const date=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric'});
+ function card(i){
+  const stamp=Date.parse(i.date);
+  const decision=[i.reason||i.status,i.method,i.roster_name&&i.roster_name!==i.name?'Roster · '+i.roster_name:''].filter(Boolean).join(' · ');
+  return '<article><div><strong>'+esc(i.name)+'</strong> · '+esc(i.team)+'<br>'+esc(i.raw)+' · '+(Number.isFinite(stamp)?date.format(stamp):'Unknown date')+'</div><div>'+esc(decision)+(i.comment?'<br>'+esc(i.comment):'')+'</div></article>';
+ }
+ function draw(){
+  const q=search.value.trim().toLowerCase();
+  const opened=[...body.children].map(el=>el.open);
+  body.innerHTML=groups.map(([label,items],index)=>{
+   const list=items.filter(i=>(!team.value||i.team===team.value)&&[i.name,i.roster_name].some(n=>n?.toLowerCase().includes(q)));
+   const reasons=new Map();
+   for(const i of list)if(i.reason)reasons.set(i.reason,(reasons.get(i.reason)||0)+1);
+   return '<details'+(opened[index]?' open':'')+'><summary>'+label+' ('+list.length+')</summary>'+
+     [...reasons].map(([reason,n])=>'<div>'+esc(reason)+' · '+n+'</div>').join('')+list.map(card).join('')+'</details>';
+  }).join('');
+ }
+ search.oninput=team.onchange=draw;
+ draw();
+}

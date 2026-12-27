@@ -35,7 +35,7 @@ def test_preview(store,tmp_path):
                     f'{year},15,id,Fictional BUF QB 1,BUF,QB,RES\n')
     result=injuries.run(store,'2099','injury-preview',Feed(row(status='IR-R'),row(2)),roster_provider=FileProvider(path))
     assert result['week']==15 and result['matches']['id']['status']=='IR-R'
-    assert len(result['review'])==1 and not injuries.snapshot(store,'2099')
+    assert len(result['outside'])==1 and not injuries.snapshot(store,'2099')
 
 
 def test_apply(store,monkeypatch):
@@ -73,3 +73,24 @@ def test_identity_and_freshness(store):
     for record,approved in [(row(days=-1),{}),(row(status='IR',days=31),{}),(row(),{'1':'other'})]:
         result=injuries.evaluate(pool,[record],approved,time.time())
         assert not result['matches'] and result['review']
+
+
+def test_injury_groups_and_conservative_matching():
+    now=time.time()
+    player=dict(name='Mario Edwards',positions=['DL'],team='HOU',id='p',roster='RES')
+    def evaluate(*pool, suffix=' Jr.', status='IR', days=0, pos='LB'):
+        report=row(status=status,days=days)
+        report['player'].update(first_name='Mario',last_name='Edwards'+suffix,
+                                position_abbreviation=pos,team=dict(abbreviation='HOU'))
+        return injuries.evaluate(pool,[report],{},now+1)
+    match=evaluate(player)['matches']['p']
+    assert match['method']=='Suffix omitted · DL/LB position difference'
+    for result in [evaluate(player,dict(player,id='q')),evaluate(player,pos='QB'),
+                   evaluate(dict(player,name='Mario Edwards Sr.'))]:
+        assert not result['matches'] and result['review'][0]['group']=='identity'
+    assert evaluate(dict(player,name='Other Player'),status='Questionable',days=90)['expired']
+    assert evaluate()['outside']
+    old=evaluate(player,days=60)
+    assert old['confirmed'] and not old['matches'] and not old['review']
+    assert evaluate(player,status='Out')['review']
+    assert evaluate(dict(player,roster='PUP'),days=60)['review']
