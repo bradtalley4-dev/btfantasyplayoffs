@@ -68,7 +68,9 @@ def latest_pool(year, provider=None):
         pos = POSITIONS.get(r['position'])
         if pos:
             pool.append(dict(id=r['gsis_id'],name=r['full_name'],team=r['team'],
-                             positions=player_positions(r['full_name'],pos),roster=roster_status(r)))
+                             positions=player_positions(r['full_name'],pos),roster=roster_status(r),
+                             reserve_code=(r.get('status_description_abbr') or '').strip()
+                             if r['status'].strip().upper()=='RES' else ''))
     return pool, week
 
 
@@ -119,6 +121,8 @@ def evaluate(pool, rows, approved, now):
             base = suffix_key(item['name'])
             names = {name_key(item['name']),name_key(p['name'])}
             roster = p.get('roster')
+            if p.get('reserve_code'):
+                item['reserve_code'] = p['reserve_code']
             if len(group)!=1 or ids[ext]!=1 or not ext.isdigit() or approved.get(ext,pid)!=pid or claimed.get(pid,ext)!=ext:
                 review.append(dict(item,group='identity',reason='Conflicting player identity'))
                 continue
@@ -149,7 +153,15 @@ def evaluate(pool, rows, approved, now):
                     method.append('DL/LB position difference')
                 accepted[pid] = dict(item,status=code,at=at,comment=(comment or '')[:1500],
                                      method=' · '.join(method),roster_name=p['name'])
-    return dict(records=len(rows),skipped=len(excluded),outside=excluded,expired=expired,
+    codes = defaultdict(Counter)
+    for p in pool:
+        if p.get('reserve_code'):
+            codes[p['reserve_code']]['roster'] += 1
+    for label,items in [('recent',accepted.values()),('older',confirmed),('review',review)]:
+        for item in items:
+            if item.get('reserve_code'):
+                codes[item['reserve_code']][label+' · '+item['raw']] += 1
+    return dict(reserve_codes=dict(codes),records=len(rows),skipped=len(excluded),outside=excluded,expired=expired,
                 confirmed=confirmed,review=review,matches=accepted,checked=now)
 
 

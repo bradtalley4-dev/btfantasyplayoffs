@@ -10,8 +10,19 @@ def normalize(row):
     stats=dict.fromkeys(BASE)
     for target,source in FIELDS.items():
         v=number(row.get(source)); stats[target]=str(v) if v is not None else None
-    forced={number(row.get(k)) for k in ('forced_fumbles','fumbles_forced')} - {None}
-    if len(forced)==1:
+    # Preserve provider field evidence separately from scoring aliases.
+    force_fields={}
+    for key, raw in row.items():
+        if 'forc' in key.lower() or key.lower() in ('ff','fum_ff'):
+            try:
+                count=number(raw)
+                state='null' if count is None else 'invalid' if count<0 or count!=count.to_integral_value() else 'positive' if count else 'zero'
+            except (ArithmeticError,ValueError):
+                state='invalid'
+            force_fields[key]=state
+    aliases=('forced_fumbles','fumbles_forced')
+    forced={number(row[k]) for k in aliases if force_fields.get(k) in ('zero','positive')}
+    if len(forced)==1 and all(force_fields.get(k)!='invalid' for k in aliases):
         value=forced.pop()
         if value>=0 and value==int(value): stats[FORCED]=str(value)
     # Candidate components are diagnostic only; never silently fill nulls.
@@ -19,7 +30,7 @@ def normalize(row):
     total=number(row.get('total_tackles')); solo=number(row.get('solo_tackles'))
     if total is not None and solo is not None and total>=solo>=0:
         stats['def_tackle_assists']=str(total-solo)
-    return dict(player_id=str(row['player']['id']),game_id=str(row['game']['id']),team=row['team']['abbreviation'],position=row['player'].get('position'),candidate_components=candidates,raw_field_states={k:('null' if v is None else 'present') for k,v in row.items() if k not in ('player','game','team')},player_name=' '.join(str(row['player'].get(k) or '') for k in ('first_name','last_name')).strip(),stats=stats)
+    return dict(player_id=str(row['player']['id']),game_id=str(row['game']['id']),team=row['team']['abbreviation'],position=row['player'].get('position'),candidate_components=candidates,force_fields=force_fields,raw_field_states={k:('null' if v is None else 'present') for k,v in row.items() if k not in ('player','game','team')},player_name=' '.join(str(row['player'].get(k) or '') for k in ('first_name','last_name')).strip(),stats=stats)
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None

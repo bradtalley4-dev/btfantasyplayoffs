@@ -128,6 +128,18 @@ class Handler(BaseHTTPRequestHandler):
     from live_sample import discover
     recorder=Recorder(DB)
     action=d.get('action')
+    if action=='forced' and type(d.get('id')) is int:
+     from forced_audit import check_game
+     from bdl_adapter import Client as StatsClient
+     session=next((r for r in recorder.status() if r['id']==d['id'] and r['state']=='complete' and r['final_at']),None)
+     if not session: raise ValueError('Choose a completed rehearsal with a final score status')
+     if not DIAGNOSTIC_LOCK.acquire(blocking=False): raise ValueError('Another diagnostic is running')
+     try:
+      try: result=check_game(session,StatsClient(rpm=30))
+      except Exception: raise ValueError('Could not retrieve statistics for this game') from None
+      self.reply(200,result)
+     finally: DIAGNOSTIC_LOCK.release()
+     return
     if action=='games':
      try: result=discover(d.get('year'),d.get('week'))
      except Exception: raise ValueError('Check season, week and provider availability') from None

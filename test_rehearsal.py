@@ -111,11 +111,12 @@ def test_rehearsal_http(setup,monkeypatch):
                 assert res.status==status
                 return json.load(res)
         try:
-            for action in ('games','start','status','stop','download'):
+            for action in ('games','start','status','stop','download','forced'):
                 request(action,403,'')
             game=dict(year=2025,week=17,game='42')
             request('start',400,**game)
             request('start',confirmed=True,**game)
+            request('forced',400,id=1)
             rec=rehearsal.Recorder(db)
             feed.status='Live'
             for fail,yards in [(False,0),(True,50),(False,40),(False,None)]:
@@ -172,3 +173,26 @@ def test_overnight_report(setup):
     assert samples[50]['snapshot']['player_updates']=={}
     assert samples[-1]['snapshot']['changes'][0]==['0','passing_yards','47','46']
     assert samples[-1]['snapshot']['player_updates']['0']['values']['passing_yards']=='46'
+
+
+def test_forced_audit(setup,tmp_path):
+    from forced_audit import check_game
+    from updates import FileProvider
+    from scoring import FORCED
+    db,clock,feed=setup
+    feed.status='Final'
+    session=dict(year=2025,week=17,matchup=dict(away='DEN',home='BUF',id='42'))
+    source=tmp_path/'weekly.csv'
+    source.write_text('season,season_type,week,game_id,team,player_display_name,def_fumbles_forced\n'
+                      '2025,REG,17,2025_17_DEN_BUF,DEN,Test,1\n'
+                      '2025,REG,16,2025_16_DEN_BUF,DEN,Test,2\n')
+    result=check_game(session,feed,FileProvider(source))
+    assert result['missing']==1 and result['fields']['forced_fumbles']=={'absent':1}
+    assert result['reference']['events']==[dict(team='DEN',name='Test',total='1',matched=True,provider=None)]
+    row=normalize(dict(player=dict(id=7),game=dict(id=42),team=dict(abbreviation='DEN'),
+                       defensive_forced_fumbles=1,forced_fumbles=None,fumbles_recovered=1))
+    report=rehearsal.analyze([row],{})
+    assert report['missing_counts'][FORCED]==1
+    assert report['forced_coverage']['fields']['defensive_forced_fumbles']=={'positive':1}
+    assert report['forced_coverage']['fields']['forced_fumbles']=={'null':1}
+    assert not db.exists()

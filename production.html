@@ -541,6 +541,11 @@ loadAdmin=async function(){
  await loadReview();
 };
 
+function forceSummary(r){
+ if(!r)return '';
+ return '<p><strong>Forced fumbles</strong> · '+r.records+' records · '+r.positive+' positive · '+(r.records-r.missing-r.positive)+' reported zero · '+r.missing+' unavailable</p>'+
+ Object.entries(r.fields).map(([key,c])=>'<div>'+esc(key)+' · '+Object.entries(c).map(([state,n])=>esc(state)+' '+n).join(' · ')+'</div>').join('');
+}
 function showPostseasonAudit(box,r,job){
  const c=r.comparison, fetched=r.games.filter(g=>g.result==='Fetched').length;
  const sections=(title,headers,rows,open=false)=>`<details ${open?'open':''}><summary>${esc(title)} (${rows.length})</summary>${rows.length?table(headers,rows.map(row=>row.map(esc))):'<p>No records.</p>'}</details>`;
@@ -550,6 +555,7 @@ function showPostseasonAudit(box,r,job){
  <p>Touchdown reports are grouped by player, game and category. Verify each play independently. Missing fields may be inapplicable.</p>
  ${sections('Games',['ID','Away @ home','Status','Records','Result','Unavailable categories'],r.games.map(g=>[g.id,g.teams.join(' @ '),g.status,g.records,g.result,(g.missing_categories||[]).map(k=>statLabel(k)).join(', ')||'—']),fetched!==13)}
  ${sections('Recoveries and touchdown candidates',['Game','Player','Category','Reports','Review'],signals,!c)}
+ ${forceSummary(r.forced_coverage)}
  ${sections('Field coverage',['Field','Missing','Zero','Nonzero'],Object.entries(r.coverage).map(([k,v])=>[statLabel(k),v.missing,v.zero,v.nonzero]))}
  <h3>Independent comparison · nflverse</h3>`;
  if(!c)box.insertAdjacentHTML('beforeend','<p>Comparison unavailable. Check the reference file and identity registry.</p>');
@@ -692,6 +698,15 @@ loadAdmin=async function(){
     return;
    }
    const data=await api(path,body,adminKey);
+   if(action==='forced'){
+    const ref=data.reference;
+    status.innerHTML='<strong>'+esc(data.teams.join(' @ '))+' · Fresh postgame check</strong>'+forceSummary(data)+
+      (ref?'<p>nflverse · '+ref.records+' records · '+ref.missing+' unavailable · '+ref.events.length+' players with forced fumbles</p>'+
+        ref.events.map(e=>'<div>'+esc(e.name)+' · '+esc(e.team)+' · nflverse '+esc(e.total)+' · BALLDONTLIE '+(e.matched?esc(e.provider??'unavailable'):'no unique name match')+'</div>').join(''):
+        '<p>nflverse comparison unavailable. Try again after the weekly file updates.</p>')+
+      '<p>Read-only comparison by name and team. Postgame data cannot establish live coverage.</p>';
+    return;
+   }
    if(action==='games'){
     reset();
     for(const game of data.games)select.add(new Option([game.away+' @ '+game.home,game.date,game.status].filter(Boolean).join(' · '),game.id));
@@ -712,6 +727,12 @@ loadAdmin=async function(){
     save.textContent='Download JSON';
     save.onclick=()=>request('download',s.id);
     row.append(save);
+    if(s.state==='complete'&&s.final_at){
+     const check=document.createElement('button');
+     check.textContent='Check forced fumbles';
+     check.onclick=()=>request('forced',s.id);
+     row.append(check);
+    }
     if(s.state==='running'){
      const stop=document.createElement('button');
      stop.textContent='Stop monitoring';

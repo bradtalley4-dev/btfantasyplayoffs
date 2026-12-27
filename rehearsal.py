@@ -9,6 +9,8 @@ import zlib
 
 from bdl_adapter import Client
 from live_sample import discover
+from forced_audit import coverage
+from scoring import FORCED
 from reliability import unavailable
 from stat_controls import TOUCHDOWNS
 
@@ -35,7 +37,7 @@ def analyze(rows, previous):
         pid = row['player_id']
         if pid in players or not pid.isdigit():
             raise ValueError('Invalid player')
-        values = {**row['stats'], **row['candidate_components']}
+        values = {FORCED:None, **row['stats'], **row['candidate_components']}
         for field, value in values.items():
             if value is None:
                 missing[field] = missing.get(field, 0) + 1
@@ -50,7 +52,7 @@ def analyze(rows, previous):
             for k,v in values.items():
                 if old.get(k) != v:
                     changes.append([pid,k,old.get(k),v])
-    return dict(players=players, missing_counts=missing, missing_categories=unavailable(rows),
+    return dict(players=players, forced_coverage=coverage(rows), missing_counts=missing, missing_categories=unavailable(rows),
                 touchdowns=alerts, changes=changes, added=sorted(players.keys()-previous.keys()),
                 disappeared=sorted(previous.keys()-players.keys()))
 

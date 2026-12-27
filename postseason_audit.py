@@ -10,6 +10,7 @@ from diagnostic_jobs import Cancelled
 from identity import canonical
 from provider_diagnostic import number, reference
 from historical_comparison import compare_reference
+from forced_audit import coverage as forced_coverage
 from scoring import BASE, FORCED
 from stat_controls import RECOVERY, TOUCHDOWNS
 from updates import HTTPSProvider
@@ -97,7 +98,7 @@ def audit(year, path, progress, client=None, source=None):
         raise
     except Exception:
         pass  # Keep provider evidence available even if independent verification fails.
-    return dict(season=year, games=list(games.values()), records=len(rows), coverage=coverage,
+    return dict(season=year, games=list(games.values()), records=len(rows), coverage=coverage, forced_coverage=forced_coverage(rows),
                 events=events, comparison=comparison, provider_accuracy_verified=False)
 
 

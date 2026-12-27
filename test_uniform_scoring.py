@@ -73,6 +73,7 @@ def test_forced_reports_are_not_added():
     def value(**stats):
         return normalize(dict(row,**stats))['stats'].get(FORCED)
     assert value() is None
+    assert value(forced_fumbles='unknown',fumbles_forced=1) is None
     assert value(forced_fumbles=0)=='0'
     assert value(forced_fumbles=1,fumbles_forced=1)=='1'
     assert value(forced_fumbles=1,fumbles_forced=0) is None

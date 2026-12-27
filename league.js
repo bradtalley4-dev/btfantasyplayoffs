@@ -352,11 +352,17 @@ function renderInjuryReview(panel,r){
  const teams=[...new Set(groups.flatMap(([,items])=>items.map(i=>i.team)))].sort();
  panel.innerHTML='<p><strong>'+(r.preview?'Preview only · Week '+r.week:'Saved feed')+' · '+r.year+'</strong> · '+leagueTime(r.checked)+' · '+r.records+' reports · '+r.review.length+' to review'+(!r.outside?' · '+r.skipped+' outside scope':'')+'</p>'+
   '<div class="league-tools"><input type="search" aria-label="Search injury reports" placeholder="Search players"><select aria-label="Filter injury reports by team"><option value="">All teams</option>'+teams.map(t=>'<option>'+esc(t)+'</option>').join('')+'</select></div><div class="injury-groups"></div>';
+ const codes=Object.entries(r.reserve_codes||{}).sort(([a],[b])=>a.localeCompare(b));
+ if(codes.length){
+  const lines=codes.map(([code,counts])=>'<article><strong>'+esc(code)+' · '+counts.roster+' roster records</strong><div>'+
+    Object.entries(counts).filter(([k])=>k!=='roster').map(([k,n])=>esc(k)+' · '+n).join('<br>')+'</div></article>');
+  panel.insertAdjacentHTML('afterbegin','<details><summary>Reserve code comparison · all teams</summary><p>nflverse codes alongside BALLDONTLIE reports. Older reports are withheld. These counts cannot establish official definitions.</p>'+lines.join('')+'</details>');
+ }
  const search=panel.querySelector('input'),team=panel.querySelector('select'),body=panel.lastElementChild;
  const date=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric'});
  function card(i){
   const stamp=Date.parse(i.date);
-  const decision=[i.reason||i.status,i.method,i.roster_name&&i.roster_name!==i.name?'Roster · '+i.roster_name:''].filter(Boolean).join(' · ');
+  const decision=[i.reason||i.status,i.reserve_code&&'nflverse '+i.reserve_code,i.method,i.roster_name&&i.roster_name!==i.name?'Roster · '+i.roster_name:''].filter(Boolean).join(' · ');
   return '<article><div><strong>'+esc(i.name)+'</strong> · '+esc(i.team)+'<br>'+esc(i.raw)+' · '+(Number.isFinite(stamp)?date.format(stamp):'Unknown date')+'</div><div>'+esc(decision)+(i.comment?'<br>'+esc(i.comment):'')+'</div></article>';
  }
  function draw(){

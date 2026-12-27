@@ -94,3 +94,12 @@ def test_injury_groups_and_conservative_matching():
     assert old['confirmed'] and not old['matches'] and not old['review']
     assert evaluate(player,status='Out')['review']
     assert evaluate(dict(player,roster='PUP'),days=60)['review']
+
+
+def test_reserve_codes_are_evidence_only():
+    pool=[dict(name='Fictional BUF QB 1',positions=['QB'],team='BUF',id='p',roster='RES',reserve_code='R01')]
+    for age,group in [(1,'recent'),(50,'older')]:
+        result=injuries.evaluate(pool,[row(status='IR',days=age)],{},time.time())
+        assert result['reserve_codes']=={'R01':{'roster':1,group+' · IR':1}}
+        assert bool(result['matches'])==(age==1)
+        assert pool[0]['roster']=='RES'
