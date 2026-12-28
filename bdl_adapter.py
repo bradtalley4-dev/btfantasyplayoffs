@@ -151,3 +151,10 @@ if __name__=='__main__':
     import argparse
     p=argparse.ArgumentParser(description=__doc__); p.add_argument('game_id'); p.add_argument('--rpm',type=int,default=5); a=p.parse_args()
     print(json.dumps(Client(rpm=a.rpm).game_stats(a.game_id),indent=2))
+
+
+def game_scores(row):
+    """Read NFLGame totals as a pair. Keep older fixtures compatible."""
+    if 'home_team_score' in row or 'visitor_team_score' in row:
+        return row.get('home_team_score'), row.get('visitor_team_score')
+    return row.get('home_score'), row.get('visitor_score')

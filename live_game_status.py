@@ -1,4 +1,6 @@
 """Conservative opt-in scoreboard refresh for known scheduled games."""
+import re
+from bdl_adapter import game_scores
 from contextlib import closing
 from lifecycle import LifecycleStore
 from scoreboard import games, save
@@ -7,8 +9,10 @@ from scoreboard import games, save
 def snapshot(row, game):
     raw=str(row.get('status','')).strip().lower()
     status={'in progress':'live','live':'live','halftime':'halftime','final':'reported','final/ot':'reported'}.get(raw)
+    if re.fullmatch(r'(?:(?:0?[0-9]|1[0-4]):[0-5][0-9]|15:00) - (?:1st|2nd|3rd|4th|ot)', raw):
+        status='live'
     if not status or game['status']=='final': return None
-    h,a=row.get('home_score'),row.get('visitor_score')
+    h,a=game_scores(row)
     if any(type(x) is not int or x<0 for x in (h,a)): return None
     if status=='reported' and h==a: return None
     if game['status']=='reported' and status!='reported': return None

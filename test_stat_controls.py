@@ -451,3 +451,20 @@ def test_forced_fumbles_reconcile_and_protect(competition):
     refresh(path,Y,G,client=Feed(forced_fumbles=1))
     reconcile(path,Y,{(G,P):dict(ZERO,team='BUF',def_fumbles_forced=2)})
     assert review.get(*KEY)['disputes']['def_fumbles_forced']=={'live':'1','supplement':'2'}
+
+
+def test_two_forced_fumbles_super_bowl(competition):
+    # Model Von Miller's two Super Bowl 50 forced fumbles in isolation.
+    store, _, _ = competition
+    entry = next(e for e in store.public(Y)
+                 if e['picks']['AFC-D'].split('-')[0] == e['pred']['AFC'])
+    player = entry['picks']['AFC-D']
+    for count in (2, 2, 1):
+        store.record(Y, 'fictional-SB', 'SB', entry['pred']['AFC'],
+                     entry['pred']['NFC'], player, {'def_fumbles_forced': count})
+        dashboard = store.dashboard(Y)
+        assert dashboard['leaders'][0]['score'] == 8 * count
+        result = next(e for e in dashboard['entries'] if e['name'] == entry['name'])
+        assert result['rounds']['SB'] == 10 * count
+        assert result['bonus'] == 2.5 * count
+        assert result['total'] == 12.5 * count

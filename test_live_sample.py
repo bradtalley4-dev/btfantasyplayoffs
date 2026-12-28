@@ -15,8 +15,10 @@ class TestSample(unittest.TestCase):
   class Fake:
    def page(self,p,endpoint):
     assert endpoint=='games'
-    row=dict(id=123,season=2025,week=15,postseason=False,visitor_team={'abbreviation':'BUF'},home_team={'abbreviation':'NE'},status='Final')
+    row=dict(id=123,season=2025,week=15,postseason=False,visitor_team={'abbreviation':'BUF'},home_team={'abbreviation':'NE'},status='Final',home_team_score=0,visitor_team_score=17)
     return {'data':[row,dict(row,id=124,week=14)],'meta':{}}
+  game=discover(2025,15,Fake())['games'][0]
+  self.assertEqual((game['home_score'],game['away_score']),(0,17))
   self.assertEqual(discover(2025,15,Fake())['games'][0]['id'],'123')
   self.assertEqual(len(discover(2025,15,Fake())['games']),1)
   with self.assertRaises(ValueError): discover(2025,19,Fake())
