@@ -2,6 +2,7 @@
 Requires commissioner review; never modifies the database.
 """
 import argparse,csv,json
+from datetime import datetime, timezone
 from identity import canonical
 from league import PRACTICE, roster_status
 from backend import player_positions,AFC,OFF,DEF
@@ -12,6 +13,28 @@ POSITIONS.update({p:'DL' for p in ('DE','DT','NT','EDGE')})
 POSITIONS.update({p:'LB' for p in ('OLB','MLB','ILB')})
 POSITIONS.update({p:'DB' for p in ('CB','FS','SS','S','SAF')})
 EXCLUDED={'K','P','LS','OL','OT','OG','C','G','T','OL','RT','LT','RG','LG'}
+
+def nfl_season(today=None):
+    today = today or datetime.now(timezone.utc)
+    return today.year - int(today.month <= 2)
+
+
+def review_pool(d):
+    missing = []
+    for team in d['teams']:
+        positions = {p['pos'] for p in d['players'] if p['team'] == team}
+        for label, group in [('offense', OFF), ('defense', DEF)]:
+            if positions.isdisjoint(group):
+                missing.append(f'{team} {label}')
+    unresolved = sum('identity' in w['reason'].lower() for w in d.get('warnings', []))
+    issue = ''
+    try:
+        validate_feasibility(d)
+    except ValueError as error:
+        issue = str(error)
+    return dict(d, missing=missing, unresolved=unresolved, issue=issue)
+
+
 def rows(path,required):
     with open(path,encoding='utf-8-sig',newline='') as f:
         r=csv.DictReader(f)
@@ -42,13 +65,15 @@ def playoff_field(season,schedule,bye_teams=(), *, seeds_path=None):
         return a!=b and any(a in c and b in c for c in (AFC,NFC))
     wild={t for pair in wc for t in pair}
     if len(wc)!=6 or len(wild)!=12 or not all(map(valid_pair,wc)) or len(wild&AFC)!=6 or len(wild&NFC)!=6:
-        raise ValueError('Need six confirmed Wild Card games, three per conference')
+        raise ValueError(f'Need six confirmed Wild Card games, three per conference. Valid matchups found: {sum(map(valid_pair,wc))}.')
     manual=set(map(canonical,bye_teams))
     if bye_teams and (len(bye_teams)!=2 or len(manual&AFC)!=1 or len(manual&NFC)!=1 or manual&wild):
         raise ValueError('Bye teams must be one non-Wild Card team per conference')
-    if any(not valid_pair(pair) for pair in div):
+    unknown = {'', 'TBD', 'TBA', 'NA'}
+    complete = [pair for pair in div if unknown.isdisjoint(pair)]
+    if any(t not in AFC | NFC | unknown for pair in div for t in pair) or any(not valid_pair(pair) for pair in complete):
         raise ValueError('Invalid divisional matchup; check schedule source')
-    inferred={t for pair in div for t in pair}-wild
+    inferred={t for pair in div for t in pair}-wild-unknown
     if len(inferred&AFC)>1 or len(inferred&NFC)>1 or (manual and not inferred<=manual):
         raise ValueError('Conflicting bye teams in schedule and commissioner input')
     seeded=set()
@@ -65,6 +90,10 @@ def playoff_field(season,schedule,bye_teams=(), *, seeds_path=None):
 
 def draft(season,week,schedule,rosters,bye_teams=(), *, seeds_path=None):
     field=playoff_field(season,schedule,bye_teams,seeds_path=seeds_path)
+    return roster_draft(season, week, field, rosters)
+
+
+def roster_draft(season, week, field, rosters):
     teams=set(field['teams'])
     players={}; conflicts=set(); warnings=[]
     for r in rows(rosters,{'season','week','team','gsis_id','full_name','position','status'}):
@@ -96,7 +125,7 @@ def download_draft(season, week, bye_teams=(), *, schedule_provider=None, roster
     from updates import HTTPSProvider
     from pathlib import Path
     import tempfile
-    if type(season) is not int or not 2002 <= season <= 2026 or type(week) is not int or not 1 <= week <= 22:
+    if type(season) is not int or not 2002 <= season <= nfl_season() or type(week) is not int or not 1 <= week <= 22:
         raise ValueError('Invalid season or roster week')
     if not isinstance(bye_teams, (list, tuple)) or len(bye_teams) not in (0,2) or any(not isinstance(t,str) or canonical(t) not in AFC|NFC for t in bye_teams):
         raise ValueError('Supply zero or two confirmed bye teams')
@@ -106,11 +135,13 @@ def download_draft(season, week, bye_teams=(), *, schedule_provider=None, roster
     roster_provider = roster_provider or HTTPSProvider(f'https://github.com/nflverse/nflverse-data/releases/download/weekly_rosters/roster_weekly_{season}.csv')
     with tempfile.TemporaryDirectory() as tmp:
         s,r=Path(tmp)/'schedule.csv',Path(tmp)/'rosters.csv'
-        schedule_provider.fetch(s); roster_provider.fetch(r)
+        schedule_provider.fetch(s)
         seeds=None
         if seeds_provider is not None:
             seeds=Path(tmp)/"seeds.csv"; seeds_provider.fetch(seeds)
-        result=draft(season,week,s,r,bye_teams,seeds_path=seeds)
+        field=playoff_field(season,s,bye_teams,seeds_path=seeds)
+        roster_provider.fetch(r)
+        result=roster_draft(season,week,field,r)
         from season_identity import discover_games
         # A matchup-only schedule can build a roster, but cannot verify completed games.
         with s.open(encoding='utf-8-sig', newline='') as f:
@@ -120,7 +151,7 @@ def download_draft(season, week, bye_teams=(), *, schedule_provider=None, roster
         else:
             result['historical_games']=[]
             result['historical_games_warning']='Schedule lacks completed-game fields; automatic historical discovery unavailable.'
-        if not result['players']: raise ValueError('No eligible players in selected roster snapshot')
+        if not result['players']: raise ValueError('Missing roster data or no eligible players for this season and week')
         if stats_provider is not None:
             from pool_stats import enrich
             stats=Path(tmp)/"stats.csv"; stats_provider.fetch(stats)

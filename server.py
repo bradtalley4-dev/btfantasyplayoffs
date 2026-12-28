@@ -37,7 +37,17 @@ class RateLimiter:
    return True
 LIMITER=RateLimiter()
 DIAGNOSTIC_LOCK=threading.Lock()
-from pool_draft import DraftApproval
+from pool_draft import DraftApproval, nfl_season, review_pool
+
+def check_publication(year, data):
+ if os.environ.get('BT_MODE') == 'production':
+  current = str(nfl_season())
+  if year != current:
+   raise ValueError(f'Production accepts only NFL season {current}. Other seasons are preview only.')
+  if data.get('reviewed_season') != current:
+   raise ValueError('Complete the commissioner review and confirm the NFL season.')
+
+
 POOL_APPROVAL=DraftApproval()
 POOL_IDENTITY_REVIEW={}
 from diagnostic_jobs import DiagnosticJobs
@@ -75,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
      self.reply(429,{'error':'Too many requests; retry later'}); return
     self.send_response(401); self.send_header('WWW-Authenticate','Basic realm="Private staging"'); self.send_header('Cache-Control','no-store'); self.end_headers(); return
   if not post and self.path=='/':
-   b=HTML.encode(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b); return
+   b=HTML.replace('__NFL_SEASON__',str(nfl_season())).replace('__POOL_MODE__','production' if os.getenv('BT_MODE')=='production' else 'staging').encode(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b); return
   practice=self.path.startswith('/practice/api/')
   if practice:
    self.path=self.path[len('/practice'):]
@@ -258,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
      provider=HTTPSProvider(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv') if type(year) is int else None
      seed_url=os.environ.get('BT_CONFIRMED_SEEDS_URL','')
      seed_provider=HTTPSProvider(seed_url) if seed_url and not d.get('bye') else None
-     self.reply(200,POOL_APPROVAL.preview(download_draft(year,d.get('week'),d.get('bye',[]),stats_provider=provider,seeds_provider=seed_provider)))
+     self.reply(200,review_pool(POOL_APPROVAL.preview(download_draft(year,d.get('week'),d.get('bye',[]),stats_provider=provider,seeds_provider=seed_provider))))
     except OSError: self.reply(503,{'error':'Roster or schedule download unavailable; no data changed'})
     finally: DIAGNOSTIC_LOCK.release()
    elif self.path in ('/api/admin/identity-job-start','/api/admin/identity-job-status','/api/admin/identity-job-cancel') and post:
@@ -377,10 +387,10 @@ class Handler(BaseHTTPRequestHandler):
      self.reply(200,result)
    elif self.path=='/api/admin/pool-exclude' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
-    self.reply(200,POOL_APPROVAL.exclude(d.get('draft_token'),d.get('ids')))
+    self.reply(200,review_pool(POOL_APPROVAL.exclude(d.get('draft_token'),d.get('ids'))))
    elif self.path=='/api/admin/pool-restore' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
-    self.reply(200,POOL_APPROVAL.restore(d.get('draft_token'),d.get('ids')))
+    self.reply(200,review_pool(POOL_APPROVAL.restore(d.get('draft_token'),d.get('ids'))))
    elif self.path=='/api/admin/browser-test' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from browser_test import create_invitation, create_completed
@@ -391,6 +401,7 @@ class Handler(BaseHTTPRequestHandler):
     self.reply(200,run())
    elif self.path=='/api/admin/pool-publish' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    check_publication(POOL_APPROVAL.snapshot(d.get('draft_token'))['season'],d)
     self.reply(201,POOL_APPROVAL.publish(s,d.get('draft_token'),d.get('deadline'),d.get('confirmed')))
    elif self.path=='/api/admin/audit-alias' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
@@ -505,7 +516,9 @@ class Handler(BaseHTTPRequestHandler):
    elif (m:=re.fullmatch(r'/api/pool/(\d{4})',self.path)) and not post: self.reply(200,s.pool(m[1]))
    elif self.path in ('/api/admin/create','/api/admin/archive','/api/admin/legacy') and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
-    if self.path.endswith('/create'): s.new_season(d['season'],d['deadline'],d['teams'],d['players'])
+    if self.path.endswith('/create'):
+     check_publication(d['season'],d)
+     s.new_season(d['season'],d['deadline'],d['teams'],d['players'])
     elif self.path.endswith('/archive'): s.archive_season(d['season'],d.get('confirmed'))
     else: s.import_legacy(d['label'],d['rows'])
     self.reply(201,{'message':'Saved'})

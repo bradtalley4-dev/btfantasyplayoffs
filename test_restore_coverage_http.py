@@ -16,7 +16,7 @@ class RestoreCoverageHTTP(unittest.TestCase):
    for r,p in zip(rows,pool): r.update(season='2025',season_type='POST',game_id='g',player_id=p['id'],team='BUF',passing_tds='1')
    with source.open('w') as f:
     w=csv.DictWriter(f,fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
-   with patch.multiple(server,DB=str(db),ADMIN='a'*32,STAGING='s'*24,POOL_APPROVAL=DraftApproval()),patch('pool_draft.download_draft',return_value=dict(season='2025',players=pool)),patch('updates.HTTPSProvider.fetch',side_effect=lambda dest:shutil.copyfile(source,dest)) as fetch:
+   with patch.multiple(server,DB=str(db),ADMIN='a'*32,STAGING='s'*24,POOL_APPROVAL=DraftApproval()),patch('pool_draft.download_draft',return_value=dict(season='2025',teams=['BUF'],players=pool)),patch('updates.HTTPSProvider.fetch',side_effect=lambda dest:shutil.copyfile(source,dest)) as fetch:
     http=server.ThreadingHTTPServer(('127.0.0.1',0),server.Handler); thread=threading.Thread(target=http.serve_forever,daemon=True); thread.start()
     def req(route,body):
      r=urllib.request.Request(f'http://127.0.0.1:{http.server_port}/api/admin/'+route,data=json.dumps(body).encode(),headers={'Content-Type':'application/json','X-BT-Authorization':'Bearer '+'a'*32,'Authorization':'Basic '+base64.b64encode(('tester:'+'s'*24).encode()).decode()})
