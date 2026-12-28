@@ -28,17 +28,36 @@ class ParticipantHTTP(unittest.TestCase):
      code,data=admin('bulk-invite',names=['Alice','Bob']); self.assertEqual(code,201)
      old=data['invitations'][0]['token']
      self.assertEqual(admin('bulk-invite',names=['Charlie','alice'])[0],409)
-     self.assertEqual(req('draft',{'picks':{},'pred':{},'revision':0},old)[0],200)
+     chat={'season':'2099','action':'read'}
+     self.assertEqual(req('league/chat',chat,old)[0],200)
+     for action in ('close','reveal','recover-entry','rotate-invite','bulk-invite','rename-participant','deadline'):
+      self.assertEqual(req('admin/'+action,{'season':'2099','confirmed':True},old)[0],403)
+     self.assertEqual(admin('reveal')[0],400)
+     self.assertEqual(req('dashboard/2099',token=old)[1]['entries'],[])
+     draft={'picks':{'BUF-O':'BUF-QB-1'},'pred':{'AFC':'BUF'},'revision':0}
+     self.assertEqual(req('draft',draft,old)[0],200)
+     self.assertEqual(req('draft',token=data['invitations'][1]['token'])[1]['picks'],{})
      code,data=admin('rotate-invite',name='Alice'); self.assertEqual(code,200); new=data['token']
      self.assertEqual(req('me',token=old)[0],403)
-     self.assertEqual(req('draft',token=new)[1]['revision'],1)
+     self.assertEqual(req('draft',token=new)[1],dict(draft,revision=1))
+     self.assertEqual(req('league/chat',chat,old)[0],403)
+     self.assertEqual(req('league/chat',chat,new)[0],200)
+     self.assertEqual(req('draft',dict(draft,revision=1),old)[0],403)
      self.assertEqual(admin('rename-participant',name='Bob',new_name='Robert')[0],200)
      rows=req('admin/status/2099')[1]['participants']; self.assertNotIn('Charlie',[r['name'] for r in rows]); self.assertEqual(next(r for r in rows if r['name']=='Alice')['status'],'In progress')
      self.assertTrue(all(set(r)=={'name','submitted','status'} for r in rows))
      before=req('me',token=completed['token'])[1]['receipt']
      self.assertEqual(admin('close')[0],200)
      self.assertEqual(admin('bulk-invite',names=['Late'])[0],400)
+     self.assertEqual(req('draft',dict(draft,revision=1),new)[0],400)
+     self.assertEqual(req('dashboard/2099',token=new)[1]['entries'],[])
      code,data=admin('recover-entry',name=completed['name']); self.assertEqual(code,200)
      self.assertEqual(req('me',token=completed['token'])[0],403)
      self.assertEqual(req('me',token=data['token'])[1]['receipt'],before)
+     self.assertEqual(req('league/chat',chat,completed['token'])[0],403)
+     self.assertEqual(req('league/chat',chat,data['token'])[0],200)
+     self.assertEqual(admin('reveal')[0],200)
+     published=req('dashboard/2099',token=new)[1]['entries']
+     self.assertEqual(len(published),2)
+     self.assertNotIn('Alice',[entry['name'] for entry in published])
     finally: http.shutdown(); http.server_close(); thread.join()
