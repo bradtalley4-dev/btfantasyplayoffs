@@ -36,7 +36,7 @@ def test_participation():
     assert report['results']==[[0,0,8]]
     assert report['notes']==['No matching stats row']
     assert review(GAME,[PLAYER,PLAYER],feed)['results']==[None,None]
-    for rows in ([],[ROW,ROW],[dict(ROW,defense_snaps=None)],[dict(ROW,team={'abbreviation':'GB'})]):
+    for rows in ([ROW,ROW],[dict(ROW,defense_snaps=None)],[dict(ROW,team={'abbreviation':'GB'})]):
         feed.rows=rows
         assert review(GAME,[PLAYER],feed)['results']==[None]
     feed.rows=[dict(ROW,game={'id':13})]
@@ -49,3 +49,18 @@ def test_incomplete_or_conflicting_counts():
         assert counts(dict(ROW,offense_snaps=value)) is None
     assert counts(dict(ROW,offense_count=1)) is None
     assert counts(dict(offense_snaps=0,defense_snaps=0)) is None
+
+
+def test_empty_feed_uses_game_specific_fallback(monkeypatch,tmp_path):
+    from updates import FileProvider
+    path=tmp_path/'snaps.csv'
+    monkeypatch.setattr('snap_review.HTTPSProvider',lambda url: FileProvider(path))
+    feed=Feed()
+    feed.rows=[]
+    assert review(GAME,[PLAYER],feed)['results']==[None]
+    path.write_text('game_id,player,team,position,offense_snaps,defense_snaps,st_snaps\n'
+                    '2025_20_GB_CHI,Daniel Hardy,CHI,DE,0,0,0\n'
+                    '2025_19_GB_CHI,Daniel Hardy,CHI,DE,0,4,10\n')
+    report=review(GAME,[PLAYER,dict(PLAYER,name='Someone Else')],feed)
+    assert report['source']=='nflverse' and report['records']==1
+    assert report['results']==[[0,4,10],None]

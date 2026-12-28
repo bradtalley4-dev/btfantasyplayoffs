@@ -1,5 +1,9 @@
 """Read-only participation evidence for a single postseason matchup."""
+import csv
 import re
+import tempfile
+from pathlib import Path
+from updates import HTTPSProvider
 from collections import Counter, defaultdict
 
 from bdl_adapter import Client
@@ -41,6 +45,41 @@ def game_rows(client, gid):
     raise ValueError('Incomplete snap feed')
 
 
+def historical_snaps(game, players, provider=None):
+    year, week, away, home = game.split('_')
+    provider = provider or HTTPSProvider(
+        f'https://github.com/nflverse/nflverse-data/releases/download/snap_counts/snap_counts_{year}.csv')
+    index = defaultdict(list)
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder)/'snaps.csv'
+        provider.fetch(path)
+        with path.open(encoding='utf-8-sig', newline='') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                parts = row['game_id'].split('_')
+                if (len(parts)!=4 or parts[:2]!=[year,week] or
+                        list(map(canonical,parts[2:]))!=list(map(canonical,(away,home)))):
+                    continue
+                team = canonical(row['team'])
+                index[team,name_key(row['player'])].append(row)
+    keys = [(canonical(p['team']),name_key(p['name'])) for p in players]
+    frequencies = Counter(keys)
+    results = []
+    for p,key in zip(players,keys):
+        matches = index.get(key,[])
+        value = None
+        if frequencies[key]==len(matches)==1:
+            row = matches[0]
+            pos = normalize_position(row['position'])
+            if pos and pos==p['position']:
+                value = counts(dict(offense_snaps=row.get('offense_snaps'),
+                                    defense_snaps=row.get('defense_snaps'),
+                                    special_teams_snaps=row.get('st_snaps',row.get('special_teams_snaps'))))
+        results.append(value)
+    return dict(source='nflverse',records=sum(map(len,index.values())),results=results,
+                fields=[],notes=['nflverse · Verify stats']*len(players))
+
+
 def review(game, players, client=None):
     if not isinstance(game,str) or not re.fullmatch(r'\d{4}_(19|20|21|22)_[A-Z]{2,3}_[A-Z]{2,3}',game):
         raise ValueError('Expected a postseason game ID')
@@ -53,6 +92,12 @@ def review(game, players, client=None):
     client = client or Client(rpm=50)
     gid = client.find_game(game)
     rows = game_rows(client, gid)
+    if not rows:
+        try:
+            return historical_snaps(game, players)
+        except (OSError, csv.Error, ValueError, KeyError, AttributeError, TypeError):
+            return dict(source='unavailable', records=0, results=[None]*len(players),
+                        notes=['']*len(players), fields=[])
     index = defaultdict(list)
     for row in rows:
         player = row.get('player') or {}

@@ -519,7 +519,9 @@ function bindSnapReview(root,data){
     for(const cell of root.querySelectorAll('[data-evidence]')){
      if(notes.has(cell.dataset.evidence))cell.textContent=notes.get(cell.dataset.evidence);
     }
-    status.textContent=report.records+' provider rows'+(report.fields.length?' · No verified matches. Fields received · '+report.fields.join(', '):'');
+    status.textContent=report.source==='unavailable'?'BALLDONTLIE returned no rows · nflverse unavailable':
+     report.source==='nflverse'?'BALLDONTLIE returned no rows · '+report.records+' nflverse rows · '+report.results.filter(Boolean).length+' matched':
+     report.records+' BALLDONTLIE rows'+(report.fields.length?' · No verified matches. Fields received · '+report.fields.join(', '):'');
    }catch(e){status.textContent='Check failed · '+e.message+' · Existing results unchanged'}
    finally{button.disabled=false}
   };
