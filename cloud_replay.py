@@ -100,6 +100,7 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, e
             if commissioner:
                 if snapshots[-1]['standings']!=first: raise ValueError('Round publication mismatch')
                 s.archive_season(y,True)
-                return dict(stages=snapshots,warnings=check['warnings'],players=len(players))
+                from coverage_review import coverage
+                return dict(stages=snapshots,coverage=coverage(s,y),players=len(players))
             return dict(year=year,matched_games=13,entries=len(entries),eligible_players=len(players),excluded_conflicting_players=len(conflicts),import_report=report,repeat_import_unchanged=True,reference_scores_match=True,bracket_check=check,standings=first,official_database_changed=False,provider_accuracy_verified=False,active_refresh_check=refresh_check,hybrid_check=hybrid_check if exercise_hybrid else None)
         finally: s.db.close()

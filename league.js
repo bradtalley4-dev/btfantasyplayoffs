@@ -412,7 +412,7 @@ function commissionerPractice(){
    const actions=['Close practice entries','Reveal practice rosters','Publish Wild Card','Publish Divisional','Publish Conference Championships','Publish Super Bowl','Declare practice winner'];
    const labels=['Entries open','Entries closed · Rosters private','Rosters revealed','Wild Card','Divisional','Conference Championships','Super Bowl','Final standings'];
    const keys=['WC','DIV','CONF','SB'];
-   let step=0;
+   let step=0, inspected=0;
    function show(){
     const state=report.stages[Math.min(step-2,4)];
     let h='<h4>Practice only · '+labels[step]+'</h4>';
@@ -420,7 +420,7 @@ function commissionerPractice(){
     if(step===7){
      const winners=state.standings.filter(x=>x.rank===1);
      h+='<h3>'+(winners.length>1?'Tied winners':'Winner')+' · '+winners.map(x=>esc(x.name)).join(' &amp; ')+' · '+fmt(winners[0].total)+' points</h3><p>All 13 results passed bracket checks. Final totals and bonuses match the independent calculation.</p>';
-     if(report.warnings.length)h+='<details><summary>Player coverage notes ('+report.warnings.length+')</summary>'+report.warnings.map(w=>'<p>'+esc(w)+'</p>').join('')+'</details>';
+
     }
     h+='<button type="button" data-next>'+(actions[step]||'Restart walkthrough')+'</button> ';
     if(step)h+='<button type="button" data-prev>Previous step</button>';
@@ -429,10 +429,8 @@ function commissionerPractice(){
      const current=state.games.filter(g=>g.round===played.at(-1));
      if(current.length)h+='<p>'+current.map(g=>esc(g.away)+' '+g.away_score+' – '+esc(g.home)+' '+g.home_score).join(' · ')+'</p>';
      if(step>=6)h+='<p>Correct predictions add 25% of that team’s Super Bowl player points, including Power Player boosts. Replay 01 picked both finalists.</p>';
-     h+=table(['Rank','Entry','AFC / NFC picks',...keys,'Bonus','Total'],state.standings.map(row=>{
-      const entry=state.entries.find(e=>e.name===row.name);
-      return [row.rank,esc(row.name),esc(entry.predictions.join(' / ')),...keys.map(k=>played.includes(k)?fmt(row.rounds[k]):'—'),step>=6?fmt(row.bonus):'—',fmt(row.total)];
-     }));
+     h+=standingsBoard(state.entries,null,true,playoffPicks(state.games,[]),false,played.length);
+     if(played.length)h+=coverageGroups(report.coverage,played);
      h+='<label>Inspect roster <select>'+state.entries.map((e,i)=>'<option value="'+i+'">'+esc(e.name)+'</option>').join('')+'</select></label><div data-roster></div>';
     }
     view.innerHTML=h;
@@ -440,11 +438,20 @@ function commissionerPractice(){
     if(step)view.querySelector('[data-prev]').onclick=()=>{step--;show()};
     if(state){
      const select=view.querySelector('select');
+     select.selectedIndex=inspected;
+     view.querySelectorAll('[data-inspect]').forEach(button=>button.onclick=()=>{
+      select.selectedIndex=Number(button.dataset.inspect);
+      select.onchange();
+      select.focus();
+      select.scrollIntoView({block:'center'});
+     });
      select.onchange=()=>{
+      inspected=select.selectedIndex;
       const players=state.entries[select.value].players;
+      const missing=new Set(report.coverage.games.flatMap(g=>g.missing.map(p=>g.round+'|'+p.id)));
       view.querySelector('[data-roster]').innerHTML=table(['Player','Team','Pos','Role',...keys,'Bonus'],players.map(p=>[
        esc(p.name),esc(p.team),esc(p.pos),p.kind==='power'?'Power ×1.25':'Standard',
-       ...p.scores.map((v,i)=>i<step-2?fmt(v):'—'),step>=6?fmt(p.bonus):'—']));
+       ...p.scores.map((v,i)=>i>=step-2?'—':missing.has(keys[i]+'|'+p.id)?'Missing':fmt(v)),step>=6?fmt(p.bonus):'—']));
      };
      select.onchange();
     }
@@ -454,4 +461,23 @@ function commissionerPractice(){
   }catch(e){view.textContent=e.message;start.disabled=false}
  };
  return box;
+}
+
+function coverageGroups(data,played){
+ const rows=data.games.filter(g=>!played||played.includes(g.round))
+  .flatMap(g=>g.missing.map(p=>({...p,game:g.game})));
+ if(!rows.length)return '<p>No missing player records for these games.</p>';
+ const review=rows.filter(p=>p.entries_affected&&!p.inactive);
+ const inactive=rows.filter(p=>p.inactive);
+ const other=rows.filter(p=>!p.entries_affected&&!p.inactive);
+ let h='<h4>Missing player records · '+rows.length+'</h4><p>Each row covers one player in one game. A missing record does not establish zero points.</p>';
+ if(data.roster_checked===false)h+='<p>Postseason roster data unavailable. Inactive status could not be checked.</p>';
+ for(const [title,group] of [['Selected · Review needed',review],['Listed inactive by nflverse',inactive],['Unselected',other]]){
+  if(!group.length)continue;
+  group.sort((a,b)=>b.entries_affected-a.entries_affected);
+  h+='<details><summary>'+title+' ('+group.length+')</summary>'+
+   table(['Game','Player','Team','Position','Entries affected'],group.map(p=>[
+    esc(p.game),esc(p.name),esc(p.team),esc(p.position),esc(p.entries_affected)]))+'</details>';
+ }
+ return h;
 }

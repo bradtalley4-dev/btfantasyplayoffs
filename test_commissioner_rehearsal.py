@@ -41,3 +41,16 @@ def test_walkthrough(tmp_path):
     write_rows(pp,stats)
     with pytest.raises(ValueError,match='reconciliation'):
         run()
+
+
+def test_inactive_requires_matching_week_team_id_and_no_conflict(tmp_path):
+    from commissioner_rehearsal import annotate_inactive
+    path = tmp_path/'roster.csv'
+    row = dict(season=2025,week=19,team='LA',gsis_id='a',status='INA')
+    write_rows(path,[row,dict(row,week=20,status='ACT'),dict(row,week=20)])
+    data = dict(games=[dict(game=f'2025_{week}_LAR_CAR',
+                           missing=[dict(id='a',team='LAR'),dict(id='b',team='LAR'),
+                                    dict(id='a',team='CAR')]) for week in (19,20,21)])
+    annotate_inactive(data,path)
+    assert [[p['inactive'] for p in g['missing']] for g in data['games']] == [
+        [True,False,False],[False]*3,[False]*3]
