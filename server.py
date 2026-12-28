@@ -1,4 +1,5 @@
 import participant_admin as pa
+from access_policy import invitation_mode, authorize
 import base64,os,json,re,time,sqlite3,hmac,threading,secrets
 from collections import OrderedDict
 from pathlib import Path
@@ -10,11 +11,14 @@ from scoreboard import save as save_score, games as scoreboard_games
 from lifecycle import LifecycleStore as Store
 ROOT=Path(__file__).parent
 DEMO=os.environ.get('BT_DEMO','1')=='1'
-STAGING=os.environ.get('BT_STAGING_SECRET','')
+INVITATION=invitation_mode(os.environ)
+if INVITATION and DEMO: raise SystemExit('Disable demo data for invitation access')
+STAGING='' if INVITATION else os.environ.get('BT_STAGING_SECRET','')
 HTML=(ROOT/('index.html' if DEMO else 'production.html')).read_text()
 HTML=HTML.replace('/*LEAGUE_UI*/',(ROOT/'league.js').read_text())
 if os.environ.get('BT_MODE','staging')!='staging':
  HTML=HTML.replace('/*REHEARSAL_ENABLED*/true','false')
+if INVITATION: HTML=HTML.replace('/*INVITATION_MODE*/false','true')
 POOLS=json.JSONDecoder().raw_decode(HTML.split('const POOLS=',1)[1].lstrip())[0] if DEMO else {}
 DB=os.environ.get('BT_DB',str(ROOT/'competition.db'))
 ADMIN=os.environ.get('BT_ADMIN','')
@@ -85,6 +89,14 @@ class Handler(BaseHTTPRequestHandler):
   try:
    auth=self.headers.get('X-BT-Authorization',self.headers.get('Authorization','')); token=auth[7:] if auth.startswith('Bearer ') else ''
    if len(token)>512 or not token.isascii(): raise PermissionError('Invalid credential')
+   scope=None
+   if INVITATION:
+    try:
+     scope=authorize(s.db if s else None,self.path,post,token,ADMIN)
+    except PermissionError:
+     if not LIMITER.allow(('private',self.client_address[0])):
+      self.reply(429,{'error':'Retry later'}); return
+     raise
    if practice:
     if os.environ.get('BT_MODE','staging')!='staging' or DEMO:
      raise PermissionError('Staging only')
@@ -98,6 +110,10 @@ class Handler(BaseHTTPRequestHandler):
     d=json.loads(self.rfile.read(n));
     if not isinstance(d,dict): raise ValueError('Invalid body')
    else: d={}
+   if scope is not None and self.path=='/api/league/chat' and d.get('season')!=scope:
+    raise PermissionError('Private access required')
+   if INVITATION and self.path=='/api/admin/session' and not post:
+    self.reply(200,{'authenticated':True}); return
    if snap_request:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     import snap_review
@@ -485,7 +501,7 @@ class Handler(BaseHTTPRequestHandler):
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     save_score(s,d['season'],d); self.reply(200,{'message':'Updated'})
    elif self.path=='/api/history' and not post: self.reply(200,s.history())
-   elif self.path=='/api/seasons' and not post: self.reply(200,s.catalog())
+   elif self.path=='/api/seasons' and not post: self.reply(200,s.catalog() if scope is None else [dict(season=scope,archived=s.archived(scope))])
    elif (m:=re.fullmatch(r'/api/pool/(\d{4})',self.path)) and not post: self.reply(200,s.pool(m[1]))
    elif self.path in ('/api/admin/create','/api/admin/archive','/api/admin/legacy') and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
@@ -551,6 +567,7 @@ class Handler(BaseHTTPRequestHandler):
    if s is not None: s.db.close()
 if __name__=='__main__':
  if os.environ.get('BT_MODE')=='production':
+  if not INVITATION and not STAGING: raise SystemExit('Private login required')
   from production_storage import configure
   configure()
   DB=os.environ['BT_DB']

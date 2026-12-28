@@ -1,10 +1,16 @@
 # Production access plan
 
-**Decision proposed for launch:** keep each season private, including after reveal. Participants use their existing personal link without a shared password. A forwarded link gives the holder the same access. Anyone needing stronger identity assurance should require an additional verified sign-in before issuing real invitations.
+**Access policy:** keep each season private, including after reveal. Participants use their existing personal link without a shared password. A forwarded link gives the holder the same access. Anyone needing stronger identity assurance should require an additional verified sign-in before issuing real invitations.
 
-## Current boundary
+## Configuration and rollback
 
-The Docker entry point requires both secrets. The HTTP handler applies Basic authentication before serving the page and competition APIs. Several reads, including the catalog, dashboard, standings and public roster routes, rely on this outer gate. Reveal currently makes submitted rosters visible to site viewers. Keep the gate until the checks below pass. Do not remove BT_STAGING_SECRET to launch.
+The default `BT_ACCESS=private` keeps Basic authentication. For an isolated production trial set `BT_MODE=production`, `BT_DEMO=0` and `BT_ACCESS=invitation` with a fresh random ASCII `BT_ADMIN` of at least 32 characters. The production disk and verified database remain required. Invitation mode bypasses Basic authentication even if the staging secret is present. Keep a distinct private login secret available for rollback. Use HTTPS. Never place credentials in query strings.
+
+Open the root address to sign in as commissioner. Participants open the original #invite link after each reload. Participants can read their season's revealed results, including its dashboard after archival. The multi-season History page is commissioner-only. To roll back, restrict incoming traffic, restore private mode with a separate strong BT_STAGING_SECRET, restart and confirm the Basic challenge before reopening.
+
+## Default private boundary
+
+In private mode the Docker entry point requires both secrets. The HTTP handler applies Basic authentication before serving the page and competition APIs. Several reads, including the catalog, dashboard, standings and public roster routes, rely on this outer gate. Reveal currently makes submitted rosters visible to site viewers. Keep the gate until the checks below pass. Do not remove BT_STAGING_SECRET to launch.
 
 ## Proposed permissions
 
@@ -17,7 +23,7 @@ The Docker entry point requires both secrets. The HTTP handler applies Basic aut
 
 No anonymous season directory or archive. An invitation for another year grants no access to this season. A participant with a valid invitation can follow the league after reveal even if they missed submission. Show that policy before invitations go out.
 
-## Implementation sequence
+## Design and operating requirements
 
 1. Leave staging and default private startup unchanged. Add an explicit production-only invitation mode, reject invalid configuration, require the production database checks and a unique commissioner credential. Disable all practice, rehearsal and browser-test actions in production.
 2. Authorize requests centrally before reading league data. Allow only the anonymous routes above by default. Resolve the current invitation digest on every request. Derive the season from that identity and check all path and body identifiers. Scope the catalog to the authorized season. Require commissioner authorization on every admin route. Apply reveal checks to dashboard, public rosters, standings, previews, exports and archive views. Return generic failures without confirming names or season existence.

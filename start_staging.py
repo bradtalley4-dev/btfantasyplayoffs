@@ -1,8 +1,9 @@
 import os
 from pathlib import Path
 from staging import populate
+from access_policy import invitation_mode
 os.environ['BT_DEMO']='0'
-if len(os.environ.get('BT_STAGING_SECRET','')) < 24 or len(os.environ.get('BT_ADMIN','')) < 32:
+if (not invitation_mode(os.environ) and len(os.environ.get('BT_STAGING_SECRET','')) < 24) or len(os.environ.get('BT_ADMIN','')) < 32:
     raise SystemExit('Staging and admin secrets required')
 mode=os.environ.get('BT_MODE','staging')
 if mode=='production':
