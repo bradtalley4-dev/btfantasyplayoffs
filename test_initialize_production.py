@@ -57,3 +57,31 @@ def test_corruption(env):
     with pytest.raises(sqlite3.DatabaseError):
         startup.prepare(env, initialize_new=True)
     assert db.read_bytes() == b'broken database'
+
+
+def test_bind_mount(env, tmp_path, monkeypatch):
+    from unittest.mock import mock_open
+    monkeypatch.setattr(Path, 'is_mount', lambda path: False)
+    record = f'52 33 8:1 /vol {tmp_path} rw - ext4 /dev/test rw\n'
+    monkeypatch.setattr('production_storage.open', mock_open(read_data=record.encode()), raising=False)
+    assert 'Initialized' in startup.prepare(env, initialize_new=True)
+    assert 'existing' in startup.prepare(env)
+
+
+def test_mount_must_match_exactly(env, tmp_path, monkeypatch):
+    from unittest.mock import mock_open
+    monkeypatch.setattr(Path, 'is_mount', lambda path: False)
+    records = f'52 33 8:1 {tmp_path} {tmp_path}/sub rw - ext4 /dev/test rw\n'
+    monkeypatch.setattr('production_storage.open', mock_open(read_data=records.encode()), raising=False)
+    with pytest.raises(ValueError, match='not a mount'):
+        startup.prepare(env, initialize_new=True)
+    assert not list(tmp_path.iterdir())
+
+
+def test_no_mount_list(env, tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    monkeypatch.setattr(Path, 'is_mount', lambda path: False)
+    monkeypatch.setattr('production_storage.open', Mock(side_effect=PermissionError), raising=False)
+    with pytest.raises(ValueError, match='unavailable'):
+        startup.prepare(env, initialize_new=True)
+    assert not list(tmp_path.iterdir())

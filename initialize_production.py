@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from production_storage import initialize, verify
+from production_storage import initialize, verify, require_mount
 
 ROOT = Path('/var/data')
 
@@ -19,8 +19,7 @@ def prepare(env, *, initialize_new=False):
     backups = ROOT / 'backups'
     if env.get('BT_DB') != str(db) or env.get('BT_BACKUP_DIR') != str(backups):
         raise ValueError('Check production database and backup paths')
-    if ROOT.is_symlink() or not ROOT.is_mount():
-        raise ValueError('Expected persistent mount /var/data is absent')
+    require_mount(ROOT)
     if backups.is_symlink() or (backups.exists() and not backups.is_dir()):
         raise ValueError('Unsafe backup path')
     if db.exists() or db.is_symlink():

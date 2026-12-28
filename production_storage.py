@@ -15,9 +15,30 @@ def verify(path):
         if not REQUIRED <= {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}: raise ValueError('Database schema incomplete')
         if db.execute("SELECT 1 FROM season WHERE id='2099' UNION ALL SELECT 1 FROM player WHERE name LIKE 'Fictional %' LIMIT 1").fetchone(): raise ValueError('Fictional staging data prohibited')
 
+def require_mount(root):
+    """Path.is_mount can miss Linux bind mounts on the same filesystem."""
+    if root.is_symlink():
+        raise ValueError('Persistent mount path must not be a symlink')
+    if not root.is_dir():
+        raise ValueError(f'Persistent mount directory {root} is absent. Check Render Disks.')
+    if root.is_mount():
+        return
+    # Field five is the mount point in this process's mount namespace.
+    # The fixed production path /var/data needs no mountinfo unescaping.
+    try:
+        with open('/proc/self/mountinfo', 'rb') as mounts:
+            for line in mounts:
+                fields = line.split()
+                if len(fields) > 5 and fields[4] == os.fsencode(root):
+                    return
+    except OSError as exc:
+        raise ValueError(f'Cannot confirm persistent mount {root}. Mount list unavailable.') from exc
+    raise ValueError(f'{root} exists but is not a mount point. Check Render Disks.')
+
+
 def configure(env=os.environ):
     root=Path('/var/data')
-    if not root.is_mount(): raise ValueError('Expected persistent mount /var/data is absent')
+    require_mount(root)
     path=root/'competition.db'
     if env.get('BT_DB',str(path))!=str(path): raise ValueError('Unexpected production database path')
     if env.get('BT_BACKUP_DIR',str(root/'backups'))!=str(root/'backups'): raise ValueError('Unexpected production backup path')
