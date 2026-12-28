@@ -12,6 +12,7 @@ def copy_database(source,destination):
         with closing(sqlite3.connect(source.as_uri()+'?mode=ro',uri=True)) as src, closing(sqlite3.connect(destination)) as dst:
             src.backup(dst)
             if dst.execute('PRAGMA integrity_check').fetchall()!=[('ok',)]: raise ValueError('Integrity check failed')
+            if dst.execute('PRAGMA foreign_key_check').fetchone(): raise ValueError('Foreign key check failed')
     except BaseException:
         destination.unlink(missing_ok=True); raise
 

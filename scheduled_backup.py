@@ -1,5 +1,5 @@
 """One-shot backup for an external scheduler; optional bounded retention."""
-import argparse,datetime,uuid,re
+import os,tempfile,argparse,datetime,uuid,re
 from pathlib import Path
 from backup import copy_database
 
@@ -10,7 +10,11 @@ def run(database,directory,keep=None):
     directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     stamp=datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     destination=directory/f'competition-{stamp}-{uuid.uuid4().hex[:8]}.db'
-    copy_database(database,destination)
+    # Publish only validated snapshots, without replacing an existing file.
+    with tempfile.TemporaryDirectory(dir=directory,prefix=".bt-pending-") as tmp:
+        pending=Path(tmp)/"snapshot.db"
+        copy_database(database,pending)
+        os.link(pending,destination)
     if keep is not None: prune(directory,keep,destination)
     return destination
 
