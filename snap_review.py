@@ -1,0 +1,98 @@
+"""Read-only participation evidence for a single postseason matchup."""
+import re
+from collections import Counter, defaultdict
+
+from bdl_adapter import Client
+from identity import canonical
+from provider_diagnostic import normalize_position
+from provider_workflow import name_key
+
+
+def counts(row):
+    result = []
+    for unit in ('offense', 'defense', 'special_teams'):
+        fields = [unit+'_snaps', unit+'_snap_count', unit+'_count', unit]
+        values = [row[k] for k in fields if k in row]
+        if not values or any(not re.fullmatch(r'[0-9]{1,3}', str(v)) for v in values):
+            return None
+        if len(set(map(int, values))) != 1:
+            return None
+        result.append(int(values[0]))
+    return result
+
+
+def game_rows(client, gid):
+    params = {'game_ids[]':[gid], 'per_page':100}
+    seen, rows = set(), []
+    for _ in range(5):
+        page = client.page(params, 'snap_counts')
+        for row in page['data']:
+            game = row.get('game') or {}
+            if str(game.get('id', row.get('game_id'))) != gid:
+                raise ValueError('Cannot confirm game in snap feed')
+            rows.append(row)
+        cursor = page['meta'].get('next_cursor')
+        if cursor is None:
+            return rows
+        if not str(cursor).isdigit() or str(cursor) in seen:
+            raise ValueError('Invalid snap pagination')
+        seen.add(str(cursor))
+        params['cursor'] = cursor
+    raise ValueError('Incomplete snap feed')
+
+
+def review(game, players, client=None):
+    if not isinstance(game,str) or not re.fullmatch(r'\d{4}_(19|20|21|22)_[A-Z]{2,3}_[A-Z]{2,3}',game):
+        raise ValueError('Expected a postseason game ID')
+    if not isinstance(players,list) or not 1 <= len(players) <= 200:
+        raise ValueError('Expected missing player list')
+    teams = set(map(canonical,game.split('_')[2:]))
+    keys = [(canonical(p['team']), name_key(p['name'])) for p in players]
+    if any(t not in teams or not n for t,n in keys):
+        raise ValueError('Player outside matchup')
+    client = client or Client(rpm=50)
+    gid = client.find_game(game)
+    rows = game_rows(client, gid)
+    index = defaultdict(list)
+    for row in rows:
+        player = row.get('player') or {}
+        team = canonical((row.get('team') or player.get('team') or {}).get('abbreviation',''))
+        name = name_key(player.get('first_name','')+' '+player.get('last_name',''))
+        if team in teams and name:
+            index[team,name].append((player,row))
+    frequency = Counter(keys)
+    results, ids = [], []
+    for p,key in zip(players,keys):
+        matches = index[key]
+        evidence = None
+        if len(matches)==frequency[key]==1:
+            player,row = matches[0]
+            pos = normalize_position(player.get('position_abbreviation') or player.get('position'))
+            if pos and pos==p['position']:
+                evidence = counts(row)
+        results.append(evidence)
+        ids.append(str(player.get('id')) if evidence is not None else None)
+    notes = [''] * len(players)
+    if any(results):
+        try:
+            stats = {r['player_id']:r for r in client.game_stats(gid)}
+            for i,pid in enumerate(ids):
+                if pid is None:
+                    continue
+                notes[i] = 'No matching stats row'
+                stat = stats.get(pid)
+                if not stat or canonical(stat['team']) != keys[i][0]:
+                    continue
+                fields = {**stat['stats'], **stat['candidate_components']}
+                observed = {k:v for k,v in fields.items() if v is not None}
+                flagged = [k for k,v in observed.items() if float(v)!=0]
+                if flagged:
+                    notes[i] = 'Check nonzero stats · '+', '.join(flagged)
+                elif observed:
+                    notes[i] = 'Reported stats zero · Check missing fields' if len(observed)<len(fields) else 'Reported stats zero'
+                else:
+                    notes[i] = 'Stats unavailable'
+        except (OSError,RuntimeError,ValueError,KeyError,TypeError,ArithmeticError,AttributeError):
+            notes = ['Stats check unavailable'] * len(players)
+    return dict(results=results, notes=notes, records=len(rows),
+                fields=sorted(rows[0]) if rows and not any(results) else [])

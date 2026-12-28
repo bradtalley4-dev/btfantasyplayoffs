@@ -43,7 +43,7 @@ class Client:
         self.interval=60/rpm; self.last=None; self.sleep=sleep; self.clock=clock
         self.opener=opener or urllib.request.build_opener(NoRedirect()).open
     def page(self,params,endpoint="stats"):
-        if endpoint not in ('stats','games','players','teams','player_injuries'): raise ValueError('Invalid endpoint')
+        if endpoint not in ('stats','games','players','teams','player_injuries','snap_counts'): raise ValueError('Invalid endpoint')
         url='https://api.balldontlie.io/nfl/v1/'+endpoint+'?'+urllib.parse.urlencode(params,doseq=True)
         for attempt in range(3):
             if self.last is not None: self.sleep(max(0,self.interval-(self.clock()-self.last)))

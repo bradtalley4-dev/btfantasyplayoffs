@@ -80,7 +80,8 @@ class Handler(BaseHTTPRequestHandler):
   audit_request=post and self.path=='/api/admin/postseason-audit'
   rehearsal_request=post and self.path=='/api/admin/rehearsal'
   preview_request=post and self.path in ('/api/admin/research-preview','/api/admin/entry-rehearsal','/api/admin/commissioner-rehearsal')
-  s=None if practice or audit_request or rehearsal_request or preview_request else Store(DB)
+  snap_request=post and self.path=='/api/admin/snap-review'
+  s=None if snap_request or practice or audit_request or rehearsal_request or preview_request else Store(DB)
   try:
    auth=self.headers.get('X-BT-Authorization',self.headers.get('Authorization','')); token=auth[7:] if auth.startswith('Bearer ') else ''
    if len(token)>512 or not token.isascii(): raise PermissionError('Invalid credential')
@@ -97,7 +98,16 @@ class Handler(BaseHTTPRequestHandler):
     d=json.loads(self.rfile.read(n));
     if not isinstance(d,dict): raise ValueError('Invalid body')
    else: d={}
-   if preview_request:
+   if snap_request:
+    if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
+    import snap_review
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): raise ValueError('Another refresh is running')
+    try:
+     self.reply(200,snap_review.review(d.get('game'),d.get('players')))
+    except (RuntimeError,OSError) as e:
+     self.reply(503,{'error':str(e) if str(e).startswith('Provider HTTP ') else 'Snap feed unavailable'})
+    finally: DIAGNOSTIC_LOCK.release()
+   elif preview_request:
     if os.environ.get('BT_MODE','staging')!='staging' or not ADMIN or not hmac.compare_digest(token,ADMIN):
      raise PermissionError('Staging commissioner required')
     from league import historical_research
