@@ -103,7 +103,12 @@ class Handler(BaseHTTPRequestHandler):
     import snap_review
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): raise ValueError('Another refresh is running')
     try:
-     self.reply(200,snap_review.review(d.get('game'),d.get('players')))
+     if 'games' in d:
+      if os.environ.get('BT_MODE','staging')!='staging' or DEMO:
+       raise PermissionError('Practice only')
+      self.reply(200,snap_review.participation(dict(games=d['games']),'2025'))
+     else:
+      self.reply(200,snap_review.review(d.get('game'),d.get('players')))
     except (RuntimeError,OSError) as e:
      self.reply(503,{'error':str(e) if str(e).startswith('Provider HTTP ') else 'Snap feed unavailable'})
     finally: DIAGNOSTIC_LOCK.release()
@@ -455,7 +460,10 @@ class Handler(BaseHTTPRequestHandler):
    elif (m:=re.fullmatch(r'/api/admin/coverage/(\d{4})',self.path)) and not post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from coverage_review import coverage
-    self.reply(200,coverage(s,m[1]))
+    from snap_review import participation
+    if not DIAGNOSTIC_LOCK.acquire(blocking=False): raise ValueError('Another refresh is running')
+    try: self.reply(200,participation(coverage(s,m[1]),m[1]))
+    finally: DIAGNOSTIC_LOCK.release()
    elif (m:=re.fullmatch(r'/api/admin/live-status/(\d{4})',self.path)) and not post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from live_scheduler import status as live_status

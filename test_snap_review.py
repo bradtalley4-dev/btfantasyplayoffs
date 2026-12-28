@@ -64,3 +64,38 @@ def test_empty_feed_uses_game_specific_fallback(monkeypatch,tmp_path):
     report=review(GAME,[PLAYER,dict(PLAYER,name='Someone Else')],feed)
     assert report['source']=='nflverse' and report['records']==1
     assert report['results']==[[0,4,10],None]
+
+
+def test_batch_primary_once_and_fallback(tmp_path,monkeypatch):
+    from snap_review import participation
+    from updates import FileProvider
+    monkeypatch.delenv('BT_BDL_API_KEY',raising=False)
+    path=tmp_path/'counts.csv'
+    path.write_text('game_id,player,team,position,offense_snaps,defense_snaps,st_snaps\n'
+                    '2025_19_GB_CHI,Daniel Hardy,CHI,DE,0,0,21\n'
+                    '2025_20_GB_CHI,Daniel Hardy,CHI,DE,0,0,0\n')
+    roster=tmp_path/'roster.csv'
+    roster.write_text('season,week,team,gsis_id,status\n2025,19,CHI,a,INA\n')
+    class Once(FileProvider):
+        calls=0
+        def fetch(self,destination):
+            self.calls+=1
+            super().fetch(destination)
+    source=Once(path)
+    def game(week,status):
+        return dict(game=f'2025_{week}_GB_CHI',status=status,missing=[
+            dict(PLAYER,id='a',entries_affected=2)])
+    games=[game(19,'final'),game(20,'reported'),game(21,'live')]
+    participation(dict(games=games),'2025',source,FileProvider(roster))
+    assert source.calls==1
+    first,second,live=[g['missing'][0] for g in games]
+    assert first['inactive'] and first['snaps']==[0,0,21]
+    assert not second['inactive'] and second['snaps']==[0,0,0]
+    assert 'snaps' not in live
+    feed=Feed()
+    feed.rows=[ROW]
+    missing=FileProvider(tmp_path/'missing')
+    data=participation(dict(games=[game(19,'final')]),'2025',missing,missing,feed)
+    assert data['games'][0]['missing'][0]['source']=='BALLDONTLIE'
+    data=participation(dict(games=[game(19,'final')]),'2025',missing,missing)
+    assert data['issues'] and 'snaps' not in data['games'][0]['missing'][0]

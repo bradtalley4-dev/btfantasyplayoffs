@@ -49,19 +49,31 @@ def historical_snaps(game, players, provider=None):
     year, week, away, home = game.split('_')
     provider = provider or HTTPSProvider(
         f'https://github.com/nflverse/nflverse-data/releases/download/snap_counts/snap_counts_{year}.csv')
-    index = defaultdict(list)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)/'snaps.csv'
         provider.fetch(path)
-        with path.open(encoding='utf-8-sig', newline='') as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                parts = row['game_id'].split('_')
-                if (len(parts)!=4 or parts[:2]!=[year,week] or
-                        list(map(canonical,parts[2:]))!=list(map(canonical,(away,home)))):
-                    continue
-                team = canonical(row['team'])
-                index[team,name_key(row['player'])].append(row)
+        index = season_index(path, year).get(game_key(game), {})
+    return match_snaps(index, players)
+
+
+def game_key(game):
+    year, week, away, home = game.split('_')
+    return year, week, canonical(away), canonical(home)
+
+
+def season_index(path, year):
+    games = defaultdict(lambda: defaultdict(list))
+    with path.open(encoding='utf-8-sig', newline='') as f:
+        for row in csv.DictReader(f):
+            game = row['game_id']
+            if not re.fullmatch(year+r'_(19|20|21|22)_[A-Z]{2,3}_[A-Z]{2,3}',game):
+                continue
+            team = canonical(row['team'])
+            games[game_key(game)][team,name_key(row['player'])].append(row)
+    return games
+
+
+def match_snaps(index, players):
     keys = [(canonical(p['team']),name_key(p['name'])) for p in players]
     frequencies = Counter(keys)
     results = []
@@ -80,7 +92,7 @@ def historical_snaps(game, players, provider=None):
                 fields=[],notes=['nflverse · Verify stats']*len(players))
 
 
-def review(game, players, client=None):
+def review(game, players, client=None, *, allow_fallback=True):
     if not isinstance(game,str) or not re.fullmatch(r'\d{4}_(19|20|21|22)_[A-Z]{2,3}_[A-Z]{2,3}',game):
         raise ValueError('Expected a postseason game ID')
     if not isinstance(players,list) or not 1 <= len(players) <= 200:
@@ -92,7 +104,7 @@ def review(game, players, client=None):
     client = client or Client(rpm=50)
     gid = client.find_game(game)
     rows = game_rows(client, gid)
-    if not rows:
+    if not rows and allow_fallback:
         try:
             return historical_snaps(game, players)
         except (OSError, csv.Error, ValueError, KeyError, AttributeError, TypeError):
@@ -141,3 +153,87 @@ def review(game, players, client=None):
             notes = ['Stats check unavailable'] * len(players)
     return dict(results=results, notes=notes, records=len(rows),
                 fields=sorted(rows[0]) if rows and not any(results) else [])
+
+
+def annotate_inactive(coverage, path, year="2025"):
+    """Only accept an unambiguous, game-week inactive designation."""
+    statuses = {}
+    with path.open(encoding='utf-8-sig', newline='') as f:
+        for row in csv.DictReader(f):
+            if row.get('season') != year or row.get('week') not in ('19','20','21','22'):
+                continue
+            if not row.get('gsis_id') or not row.get('team'):
+                continue
+            key = row['week'], canonical(row['team']), row['gsis_id']
+            statuses.setdefault(key, set()).add(row.get('status'))
+    coverage['roster_checked'] = bool(statuses)
+    for game in coverage['games']:
+        if len(game['game'].split('_'))!=4:
+            continue
+        week = game['game'].split('_')[1]
+        for player in game['missing']:
+            key = week, canonical(player['team']), player['id']
+            player['inactive'] = statuses.get(key) == {'INA'}
+
+
+def participation(data, year, provider=None, roster=None, client=None):
+    """Enrich a coverage snapshot only. Never write statistics or change eligibility."""
+    import os
+    if not re.fullmatch(r'20[0-9]{2}', year):
+        raise ValueError('Invalid season')
+    games = [g for g in data['games'] if g['status'] in ('reported','final') and
+             g['missing'] and re.fullmatch(year+r'_(19|20|21|22)_[A-Z]{2,3}_[A-Z]{2,3}',g['game'])]
+    if not games:
+        return data
+    if len(games)>13:
+        raise ValueError('Invalid playoff schedule')
+    base='https://github.com/nflverse/nflverse-data/releases/download/'
+    provider=provider or HTTPSProvider(base+f'snap_counts/snap_counts_{year}.csv')
+    roster=roster or HTTPSProvider(base+f'weekly_rosters/roster_weekly_{year}.csv')
+    errors=(OSError, csv.Error, ValueError, KeyError, AttributeError, TypeError, RuntimeError)
+    data['issues']=[]
+    with tempfile.TemporaryDirectory() as folder:
+        path=Path(folder)/'rosters.csv'
+        try:
+            roster.fetch(path)
+            annotate_inactive(data,path,year)
+        except errors:
+            data['roster_checked']=False
+        if not data['roster_checked']:
+            data['issues'].append('Weekly roster unavailable')
+        try:
+            provider.fetch(path)
+            snapshots=season_index(path,year)
+        except errors:
+            snapshots=None
+            data['issues'].append('nflverse snaps unavailable')
+        for game in games:
+            players=game['missing']
+            if not any(p['entries_affected'] for p in players):
+                continue
+            result=None
+            if snapshots:
+                try:
+                    result=match_snaps(snapshots.get(game_key(game['game']),{}),players)
+                except errors:
+                    pass
+            source='nflverse'
+            if not result or not result['records']:
+                source='BALLDONTLIE'
+                result=None
+                if client or os.getenv('BT_BDL_API_KEY'):
+                    try:
+                        client=client or Client(rpm=50)
+                        result=review(game['game'],players,client,allow_fallback=False)
+                    except errors:
+                        pass
+            if not result or not result['records']:
+                data['issues'].append(game['game']+' · No snap data')
+                continue
+            for i,p in enumerate(players):
+                if result['results'][i] is not None:
+                    p['snaps']=result['results'][i]
+                    p['source']=source
+                    if source=='BALLDONTLIE':
+                        p['note']=result['notes'][i]
+    return data

@@ -434,7 +434,19 @@ function commissionerPractice(){
      h+='<label>Inspect roster <select>'+state.entries.map((e,i)=>'<option value="'+i+'">'+esc(e.name)+'</option>').join('')+'</select></label><div data-roster></div>';
     }
     view.innerHTML=h;
-    bindSnapReview(view,report.coverage);
+    const refresh=view.querySelector('[data-refresh-participation]');
+    if(refresh)refresh.onclick=async()=>{
+     refresh.disabled=true;
+     const status=refresh.nextElementSibling;
+     status.textContent='Checking completed games…';
+     try{
+      const games=report.coverage.games.map(({game,round,status,missing})=>({game,round,status,
+       missing:missing.map(({id,name,position,team,entries_affected})=>({id,name,position,team,entries_affected}))}));
+      const updated=await api('/api/admin/snap-review',{games},adminKey);
+      Object.assign(report.coverage,updated);
+      if(view.contains(refresh))show();
+     }catch(e){status.textContent=e.message;refresh.disabled=false}
+    };
     view.querySelector('[data-next]').onclick=()=>{step=(step+1)%8;show()};
     if(step)view.querySelector('[data-prev]').onclick=()=>{step--;show()};
     if(state){
@@ -465,65 +477,41 @@ function commissionerPractice(){
  return box;
 }
 
-function coverageGroups(data,played){
- const rows=data.games.filter(g=>!played||played.includes(g.round))
-  .flatMap(g=>g.missing.map(p=>({...p,game:g.game})));
- if(!rows.length)return '<p>No missing player records for these games.</p>';
- const review=rows.filter(p=>p.entries_affected&&!p.inactive);
- const inactive=rows.filter(p=>p.inactive);
- const other=rows.filter(p=>!p.entries_affected&&!p.inactive);
- let h='<h4>Missing player records · '+rows.length+'</h4><p>Each row covers one player in one game. A missing record does not establish zero points.</p>';
- if(data.roster_checked===false)h+='<p>Postseason roster data unavailable. Inactive status could not be checked.</p>';
- for(const [title,group] of [['Selected · Review needed',review],['Listed inactive by nflverse',inactive],['Unselected',other]]){
-  if(!group.length)continue;
-  group.sort((a,b)=>b.entries_affected-a.entries_affected);
-  h+='<details><summary>'+title+' ('+group.length+')</summary>';
-  if(group===review){
-   h+='<p>Check BALLDONTLIE participation by game. Snaps alone cannot establish a fantasy score.</p>';
-   for(const game of new Set(group.map(p=>p.game))){
-    h+='<button type="button" data-snaps="'+esc(game)+'">Check snaps · '+esc(game)+'</button> <span role="status"></span> ';
-   }
-  }
-  h+=
-   table(['Game','Player','Team','Position','Entries affected',...(group===review?['Participation']:[])],group.map(p=>[
-    esc(p.game),esc(p.name),esc(p.team),esc(p.position),esc(p.entries_affected),
-    ...(group===review?['<span data-evidence="'+esc(p.game+'|'+p.id)+'">'+esc(p.snapNote||'Unchecked')+'</span>']:[])]))+'</details>';
- }
- return h;
-}
-
 function wildCardBye(games){
  const wc=(games||[]).filter(g=>g.round==='WC');
  const teams=new Set(wc.flatMap(g=>[g.home,g.away]));
  return team=>wc.length===6&&teams.size===12&&!teams.has(team);
 }
 
-function bindSnapReview(root,data){
- for(const button of root.querySelectorAll('[data-snaps]')){
-  const game=button.dataset.snaps;
-  const players=data.games.find(g=>g.game===game).missing;
-  const status=button.nextElementSibling;
-  button.onclick=async()=>{
-   button.disabled=true;
-   status.textContent='Checking…';
-   try{
-    const report=await api('/api/admin/snap-review',{game,players:players.map(({team,name,position})=>({team,name,position}))},adminKey);
-    const notes=new Map();
-    players.forEach((p,i)=>{
-     const counts=report.results[i];
-     p.snapNote=!counts?'Unverified · Review needed':counts.every(v=>v===0)?'0 snaps reported':
-      'Played · '+counts[0]+' offense, '+counts[1]+' defense, '+counts[2]+' special teams';
-     if(counts)p.snapNote+=' · '+report.notes[i];
-     notes.set(game+'|'+p.id,p.snapNote);
-    });
-    for(const cell of root.querySelectorAll('[data-evidence]')){
-     if(notes.has(cell.dataset.evidence))cell.textContent=notes.get(cell.dataset.evidence);
-    }
-    status.textContent=report.source==='unavailable'?'BALLDONTLIE returned no rows · nflverse unavailable':
-     report.source==='nflverse'?'BALLDONTLIE returned no rows · '+report.records+' nflverse rows · '+report.results.filter(Boolean).length+' matched':
-     report.records+' BALLDONTLIE rows'+(report.fields.length?' · No verified matches. Fields received · '+report.fields.join(', '):'');
-   }catch(e){status.textContent='Check failed · '+e.message+' · Existing results unchanged'}
-   finally{button.disabled=false}
-  };
+function coverageGroups(data,played){
+ const games=data.games.filter(g=>!played||played.includes(g.round));
+ const rows=games.flatMap(g=>g.missing.map(p=>({...p,game:g.game})));
+ if(!rows.length)return '<p>No missing player records for these games.</p>';
+ const groups=['Participation unverified','Participated with missing statistics','Confirmed inactive','Unselected players'].map(title=>({title,rows:[]}));
+ for(const p of rows){
+  const participated=p.snaps?.some(n=>n>0);
+  const conflict=(p.inactive&&participated)||p.note?.includes('nonzero');
+  const index=!p.entries_affected?3:conflict?0:p.inactive?2:participated?1:0;
+  let evidence=p.inactive?'nflverse roster · Inactive':'No verified snap record';
+  if(p.snaps){
+   const [o,d,s]=p.snaps;
+   evidence=(p.inactive?evidence+' · ':'')+p.source+' · '+(participated?o+' offense, '+d+' defense, '+s+' special teams':'0 snaps reported');
+  }
+  if(p.note)evidence+=' · '+p.note;
+  if(conflict)evidence='Conflict · Review required · '+evidence;
+  groups[index].rows.push({...p,evidence});
  }
+ let h='<h4>Missing player records · '+rows.length+'</h4>';
+ if(played)h+='<button type="button" data-refresh-participation>Refresh participation</button> <span role="status"></span>';
+ h+='<p>Each row covers one player in one game. Participation checks use nflverse first and BALLDONTLIE when game data is unavailable. These checks leave scores and manual corrections unchanged.</p>';
+ for(const issue of data.issues||[]){
+  if(!played||!/^\d{4}_/.test(issue)||games.some(g=>issue.startsWith(g.game+' · ')))h+='<p role="status">'+esc(issue)+'</p>';
+ }
+ for(const {title,rows:group} of groups){
+  group.sort((a,b)=>b.entries_affected-a.entries_affected);
+  h+='<details><summary>'+title+' ('+group.length+')</summary>'+
+   (group.length?table(['Game','Player','Team','Position','Entries affected','Evidence'],group.map(p=>[
+    esc(p.game),esc(p.name),esc(p.team),esc(p.position),esc(p.entries_affected),esc(p.evidence)])):'<p>No records in this group.</p>')+'</details>';
+ }
+ return h;
 }
