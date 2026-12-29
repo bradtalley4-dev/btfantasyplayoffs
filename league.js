@@ -557,9 +557,11 @@ async function insurancePanel(root,season,admin,session=null){
    body.insertAdjacentHTML('beforeend','<label>Game <select data-game>'+games.map(g=>option(g.game,
     g.round+' · '+g.away+' at '+g.home+(pending(g)?' · '+pending(g)+' pending':''))).join('')+'</select></label><div class="match"></div>');
    const picker=body.querySelector('select');
+   games.forEach((game,i)=>picker.options[i].classList.toggle('request-pending',pending(game)>0));
    if(games.some(g=>g.game===previous))picker.value=previous;
    function draw(){
     const g=games.find(x=>x.game===picker.value), wc=g.round==='WC';
+    picker.classList.toggle('request-pending',pending(g)>0);
     const section=body.querySelector('.match');
     const base={game:g.game,kickoff:g.kickoff};
     const submit=async(payload,question)=>{
@@ -584,7 +586,7 @@ async function insurancePanel(root,season,admin,session=null){
     section.insertAdjacentHTML('beforeend','<p>'+(wc?
      'Wild Card swaps are permanent. Only officially inactive picks announced OUT at least 90 minutes before kickoff qualify. Send your choice before kickoff. Commissioner approval is required. No automatic credit.' :
      'For an approved injury, choose a teammate by kickoff or receive half the regular-season average. This applies for one round. Power and prediction bonuses still apply.')+'</p><p>Same team and offensive position, or any defender on that team. No duplicate picks.</p>');
-    for(const h of g.history)section.insertAdjacentHTML('beforeend','<p>'+esc(h.name+' · '+h.state+' · '+label(h.player)+' → '+label(h.target)+' · '+when(h.at))+'</p>');
+    for(const h of g.history)section.insertAdjacentHTML('beforeend','<p class="'+(h.state==='approved'?'request-approved':'')+'">'+esc(h.name+' · '+h.state+' · '+label(h.player)+' → '+label(h.target)+' · '+when(h.at))+'</p>');
     if(!wc&&!data.closed){section.insertAdjacentHTML('beforeend','<p>Close entries before approving injuries.</p>');return;}
     if(!data.writable||!g.kickoff)return;
     if(admin&&wc){
@@ -603,6 +605,7 @@ async function insurancePanel(root,season,admin,session=null){
       if(admin&&!wc){
        const box=document.createElement('details');
        box.innerHTML='<summary>'+esc(who)+(status?' · '+esc(status):'')+' · '+a.entries.length+' affected'+(a.grant?' · Approved':'')+'</summary>';
+       if(a.grant)box.querySelector('summary').classList.add('request-approved');
        box.insertAdjacentHTML('beforeend','<p>'+a.entries.map(e=>esc(e.name+' · '+(e.choice.target?label(e.choice.target):a.grant?'Credit':'Awaiting approval'))).join('<br>')+'</p>');
        if(a.grant)box.insertAdjacentHTML('beforeend','<p>Base credit '+esc(a.grant.credit)+' · '+esc(a.grant.basis)+'</p>');
        else if(g.opened){
@@ -621,11 +624,16 @@ async function insurancePanel(root,season,admin,session=null){
        box.open=pending||!!a.grant;
        box.innerHTML='<summary>'+esc(e.name+' · '+e.slot+' · '+who)+'</summary>';
        const payload={player,name:e.name,previous:c.at};
+       if(pending||a.grant){
+        const heading=box.querySelector('summary');
+        heading.classList.add(pending?'request-pending':'request-approved');
+        heading.textContent+=pending?' · Pending':' · Approved';
+       }
        if(a.grant){
         const power=/^(AFC|NFC)-/.test(e.slot);
         box.insertAdjacentHTML('beforeend','<p>Default credit '+fmt(Number(a.grant.credit)*(power?1.25:1))+(power?' including Power boost':'')+' · 50% of '+esc(a.grant.basis)+' before bonuses</p>');
        }
-       if(c.state)box.insertAdjacentHTML('beforeend','<p>'+esc(c.state+' · '+(c.target?label(c.target):'Injury credit')+' · '+when(c.at))+'</p>');
+       if(c.state)box.insertAdjacentHTML('beforeend','<p class="'+(pending?'request-pending':'')+'">'+esc((pending?'Pending approval':c.state)+' · '+(c.target?label(c.target):'Injury credit')+' · '+when(c.at))+'</p>');
        if(!admin&&!g.opened){box.insertAdjacentHTML('beforeend','<p>Choices closed.</p>');continue;}
        if(!admin||!pending){
         box.insertAdjacentHTML('beforeend','<label>Replacement <select class="target">'+option('',wc?'Choose player':'Accept credit')+e.options.sort((x,y)=>label(x).localeCompare(label(y))).map(i=>option(i,label(i))).join('')+'</select></label>');
