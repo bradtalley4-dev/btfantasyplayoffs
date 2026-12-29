@@ -44,17 +44,42 @@ class ScoringStore(Store):
    if old and old[0]!=round_:
     self.db.execute('UPDATE game SET round=? WHERE season=? AND id=?',(round_,y,game)); self.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,time.time(),'Game round corrected: '+game+' / '+old[0]+' → '+round_))
    self.db.execute('INSERT OR IGNORE INTO game VALUES (?,?,?,?,?)',(y,game,round_,home,away)); controls.manual(self.db,(y,game,player),stats); self.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,time.time(),'Stat snapshot: '+game+' / '+player))
- def standings(self,y):
-  entries=self.public(y); rules=self.rules(y); scores={}
-  for player,pos,team,r,raw in self.db.execute('SELECT p.id,p.pos,p.team,g.round,s.values_json FROM stat s JOIN game g ON g.season=s.season AND g.id=s.game JOIN player p ON p.season=s.season AND p.id=s.player WHERE s.season=?',(y,)):
-   points=sum((D(v)*D(rules[pos][k]) for k,v in json.loads(raw).items()),D(0)); scores.setdefault(player,[]).append((team,r,points))
-  result=[]
-  for e in entries:
-   rounds=dict.fromkeys(ROUNDS,D(0)); bonus=D(0)
+ def _score_rosters(self,y):
+  from insurance import adjustments
+  changes=adjustments(self,y)
+  rules=self.rules(y)
+  pool={i:dict(id=i,name=n,team=t,pos=p) for i,n,t,p in self.db.execute('SELECT id,name,team,pos FROM player WHERE season=?',(y,))}
+  points={}
+  for p,r,raw in self.db.execute('SELECT s.player,g.round,s.values_json FROM stat s JOIN game g ON g.season=s.season AND g.id=s.game WHERE s.season=?',(y,)):
+   a=points.setdefault(p,dict.fromkeys(ROUNDS,D(0)))
+   a[r]+=sum((D(v)*D(rules[pool[p]['pos']][k]) for k,v in json.loads(raw).items()),D(0))
+  rows=[]
+  for e in self.public(y):
+   players=[]
    for slot,p in e['picks'].items():
-    for team,r,points in scores.get(p,[]):
-     points*=D(1.25) if slot.split('-')[0] in ('AFC','NFC') else D(1); rounds[r]+=points
-     if r=='SB' and e['pred'].get(conf(team))==team: bonus+=points*D(.25)
+    info=pool[p]
+    power=slot.split('-')[0] in ('AFC','NFC')
+    changes_for_pick=changes.get(e['name'],{}).get(p,{})
+    scores=[]
+    for r in ROUNDS:
+     change=changes_for_pick.get(r,{})
+     value=points.get(change.get('target',p),{}).get(r,D(0))
+     if change.get('credit') is not None: value=D(change['credit'])
+     scores.append(value*(D('1.25') if power else D(1)))
+    bonus=scores[3]*D('.25') if e['pred'].get(conf(info['team']))==info['team'] else D(0)
+    item=dict(info,pos=slot_position(info['name'],info['pos'],slot[-1]),kind='power' if power else 'standard',scores=scores,bonus=bonus)
+    if changes_for_pick: item['insurance']=changes_for_pick
+    players.append(item)
+   rows.append((e,players))
+  leaders=sorted([{**pool[p],'score':sum(a.values())} for p,a in points.items()],key=lambda x:-x['score'])
+  return rows,leaders
+ def standings(self,y):
+  return self._rank(self._score_rosters(y)[0])
+ def _rank(self,rows):
+  result=[]
+  for e,players in rows:
+   rounds={r:sum((p['scores'][i] for p in players),D(0)) for i,r in enumerate(ROUNDS)}
+   bonus=sum((p['bonus'] for p in players),D(0))
    result.append(dict(name=e['name'],rounds=rounds,bonus=bonus,total=sum(rounds.values())+bonus))
   result.sort(key=lambda x:(-x['total'],x['name']))
   for i,x in enumerate(result): x['rank']=result[i-1]['rank'] if i and x['total']==result[i-1]['total'] else i+1
@@ -70,17 +95,9 @@ class ScoringStore(Store):
    deadline,locked,revealed=self.state(y)
    out=dict(recorded=self.db.execute('SELECT count(*) FROM stat WHERE season=?',(y,)).fetchone()[0],archived=self.archived(y) if hasattr(self,'archived') else False,revealed=bool(revealed),entries=[],leaders=[],games=[],sb=[])
    if not revealed: return out
-   rules=self.rules(y); pool={i:dict(id=i,name=n,team=t,pos=p) for i,n,t,p in self.db.execute('SELECT id,name,team,pos FROM player WHERE season=?',(y,))}
-   points={}
-   for p,r,raw in self.db.execute('SELECT s.player,g.round,s.values_json FROM stat s JOIN game g ON g.season=s.season AND g.id=s.game WHERE s.season=?',(y,)):
-    a=points.setdefault(p,dict.fromkeys(ROUNDS,D(0))); a[r]+=sum((D(v)*D(rules[pool[p]['pos']][k]) for k,v in json.loads(raw).items()),D(0))
-   out['leaders']=sorted([{**pool[p],'score':sum(a.values())} for p,a in points.items()],key=lambda x:-x['score'])
-   standings={x['name']:x for x in self.standings(y)}
-   for e in self.public(y):
-    players=[]
-    for slot,p in e['picks'].items():
-     info=pool[p]; power=slot.split('-')[0] in ('AFC','NFC'); a=[points.get(p,{}).get(r,D(0))*(D('1.25') if power else D(1)) for r in ROUNDS]; bonus=a[3]*D('.25') if e['pred'].get(conf(info['team']))==info['team'] else D(0)
-     players.append(dict(info,pos=slot_position(info['name'],info['pos'],slot[-1]),kind='power' if power else 'standard',scores=a,bonus=bonus))
+   rows,out['leaders']=self._score_rosters(y)
+   standings={x['name']:x for x in self._rank(rows)}
+   for e,players in rows:
     x=standings[e['name']]; out['entries'].append(dict(**x,round_values=[x['rounds'][r] for r in ROUNDS],players=players,predictions=[e['pred'][c] for c in ('AFC','NFC')]))
    for r,h,a in self.db.execute('SELECT round,home,away FROM game WHERE season=? ORDER BY id',(y,)):
     out['games'].append(dict(round=r,home=h,away=a))

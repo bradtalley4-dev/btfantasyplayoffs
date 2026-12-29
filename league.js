@@ -192,6 +192,11 @@ render=function(){
  }
  originalLeagueRender();
  if(page!=='Submit entry'||!official||official.season!==y)return;
+ if(official.submitted&&!practicing){
+  const section=document.createElement('section');
+  $('main').prepend(section);
+  insurancePanel(section,y,false);
+ }
  const pool=POOLS[y],picks=official.submitted?official.receipt?.picks:draft(y).picks;
  const flags=pool.filter(p=>p.status&&Object.values(picks||{}).includes(p.id));
  const note=document.createElement('section');
@@ -515,3 +520,156 @@ function coverageGroups(data,played){
  }
  return h;
 }
+
+// Submitted entries stay locked. Only game-specific decisions use this endpoint.
+async function insurancePanel(root,season,admin){
+ const endpoint=admin?'/api/admin/insurance':'/api/insurance';
+ const token=admin?adminKey:inviteToken;
+ const request=body=>api(endpoint,{season,...body},token);
+ root.className='panel insurance';
+ root.innerHTML='<h2>Injury Insurance</h2><p role="status"></p><div class="decisions"></div>';
+ const message=root.querySelector('p'), body=root.querySelector('.decisions');
+ const when=t=>new Date(t*1000).toLocaleString();
+ const seconds=el=>Math.floor(Date.parse(el.value)/1000);
+ const local=t=>new Date(t*1000-new Date(t*1000).getTimezoneOffset()*60000).toISOString().slice(0,16);
+ const option=(v,text)=>'<option value="'+esc(v)+'">'+esc(text)+'</option>';
+ let busy=false;
+ async function refresh(notice=''){
+  message.textContent='Checking decisions…';
+  try{
+   const data=await request({action:'view'});
+   if(!root.isConnected)return;
+   if(!admin&&official?.receipt&&official.season===season){
+    official.receipt.picks=data.picks;
+    const receipt=$('main').querySelector('.receipt');
+    if(receipt)receipt.outerHTML=receiptPage(season);
+   }
+   const players=data.players;
+   const label=id=>players[id]?players[id].name+' · '+players[id].team+' '+players[id].pos:id;
+   const previous=body.querySelector('[data-game]')?.value;
+   body.innerHTML='<button type="button" class="reload">Refresh decisions</button>';
+   body.querySelector('button').onclick=()=>refresh();
+   message.textContent=notice||(!data.writable?'Changes are closed.':!data.games.length?'No available game decisions.':'');
+   if(!data.games.length)return;
+   const pending=g=>g.affected.reduce((n,a)=>n+a.entries.filter(e=>e.choice.state==='requested').length,0);
+   const games=data.games.sort((a,b)=>pending(b)-pending(a)||Number(b.opened)-Number(a.opened)||
+    (a.kickoff||Infinity)-(b.kickoff||Infinity));
+   body.insertAdjacentHTML('beforeend','<label>Game <select data-game>'+games.map(g=>option(g.game,
+    g.round+' · '+g.away+' at '+g.home+(pending(g)?' · '+pending(g)+' pending':''))).join('')+'</select></label><div class="match"></div>');
+   const picker=body.querySelector('select');
+   if(games.some(g=>g.game===previous))picker.value=previous;
+   function draw(){
+    const g=games.find(x=>x.game===picker.value), wc=g.round==='WC';
+    const section=body.querySelector('.match');
+    const base={game:g.game,kickoff:g.kickoff};
+    const submit=async(payload,question)=>{
+     if(busy||!confirm(question))return;
+     busy=true;
+     try{
+      await request({...base,...payload,confirmed:true});
+      await refresh('Saved. Check the updated decision below.');
+     }catch(e){message.textContent=e.message;message.scrollIntoView({block:'nearest'});}
+     finally{busy=false;}
+    };
+    section.innerHTML='<p><strong>'+(g.kickoff?'Scheduled kickoff · '+esc(when(g.kickoff)):'Kickoff required')+'</strong> · '+esc(g.status)+' · Times shown in '+esc(Intl.DateTimeFormat().resolvedOptions().timeZone)+'</p>';
+    if(admin&&data.writable&&g.status==='scheduled'&&(!g.kickoff||g.opened)){
+     section.insertAdjacentHTML('beforeend','<details><summary>Verify scheduled kickoff</summary><label>Local time <input type="datetime-local" value="'+(g.kickoff?local(g.kickoff):'')+'"></label><button>Set kickoff</button><p>Check the official schedule. The time locks with the first request or approval.</p></details>');
+     section.querySelector('button').onclick=()=>{
+      const kickoff=seconds(section.querySelector('input'));
+      if(!Number.isFinite(kickoff))return alert('Enter kickoff');
+      submit({action:'kickoff',kickoff},'Confirm scheduled kickoff '+when(kickoff)+'?');
+     };
+    }
+    if(admin&&wc)section.insertAdjacentHTML('beforeend','<p>Process timely requests even after kickoff. Confirm the official inactive list and original receipt time. No changes based on performance.</p>');
+    section.insertAdjacentHTML('beforeend','<p>'+(wc?
+     'Wild Card swaps are permanent. Only officially inactive picks announced OUT at least 90 minutes before kickoff qualify. Send your choice before kickoff. Commissioner approval is required. No automatic credit.' :
+     'For an approved injury, choose a teammate by kickoff or receive half the regular-season average. This applies for one round. Power and prediction bonuses still apply.')+'</p><p>Same team and offensive position, or any defender on that team. No duplicate picks.</p>');
+    for(const h of g.history)section.insertAdjacentHTML('beforeend','<p>'+esc(h.name+' · '+h.state+' · '+label(h.player)+' → '+label(h.target)+' · '+when(h.at))+'</p>');
+    if(!wc&&!data.closed){section.insertAdjacentHTML('beforeend','<p>Close entries before approving injuries.</p>');return;}
+    if(!data.writable||!g.kickoff)return;
+    if(admin&&wc){
+     const people=[...new Set(g.affected.flatMap(a=>a.entries.map(e=>e.name)))].sort();
+     section.insertAdjacentHTML('beforeend','<label>Participant <select class="person"><option value="">Pending requests</option>'+people.map(n=>option(n,n)).join('')+'</select></label><p>For a phone or text request, select the participant above.</p>');
+    }
+    const cards=document.createElement('div');
+    section.append(cards);
+    const person=section.querySelector('.person');
+    function renderCards(){
+     cards.replaceChildren();
+     const ordered=[...g.affected].sort((a,b)=>Number(!!b.grant)-Number(!!a.grant)||
+      Number(!!players[b.player].status)-Number(!!players[a.player].status)||label(a.player).localeCompare(label(b.player)));
+     for(const a of ordered){
+      const player=a.player, who=label(player), status=players[player].status;
+      if(admin&&!wc){
+       const box=document.createElement('details');
+       box.innerHTML='<summary>'+esc(who)+(status?' · '+esc(status):'')+' · '+a.entries.length+' affected'+(a.grant?' · Approved':'')+'</summary>';
+       box.insertAdjacentHTML('beforeend','<p>'+a.entries.map(e=>esc(e.name+' · '+(e.choice.target?label(e.choice.target):a.grant?'Credit':'Awaiting approval'))).join('<br>')+'</p>');
+       if(a.grant)box.insertAdjacentHTML('beforeend','<p>Base credit '+esc(a.grant.credit)+' · '+esc(a.grant.basis)+'</p>');
+       else if(g.opened){
+        box.insertAdjacentHTML('beforeend','<label><input type="checkbox"> Officially out due to injury for this game</label><label><input type="checkbox"> Eligible at entry lock or returned to play since then</label><button>Approve for all affected entries</button>');
+        box.querySelector('button').onclick=()=>{
+         if(box.querySelectorAll(':checked').length!==2)return alert('Verify both conditions.');
+         submit({action:'cover',player,injury_out:true,eligible_at_lock:true},'Approve '+who+' for '+a.entries.length+' entries this round?');
+        };
+       }
+       cards.append(box);continue;
+      }
+      for(const e of a.entries){
+       const c=e.choice, pending=c.state==='requested';
+       if(person&&(person.value?person.value!==e.name:!pending))continue;
+       const box=document.createElement('details');cards.append(box);
+       box.open=pending||!!a.grant;
+       box.innerHTML='<summary>'+esc(e.name+' · '+e.slot+' · '+who)+'</summary>';
+       const payload={player,name:e.name,previous:c.at};
+       if(a.grant){
+        const power=/^(AFC|NFC)-/.test(e.slot);
+        box.insertAdjacentHTML('beforeend','<p>Default credit '+fmt(Number(a.grant.credit)*(power?1.25:1))+(power?' including Power boost':'')+' · 50% of '+esc(a.grant.basis)+' before bonuses</p>');
+       }
+       if(c.state)box.insertAdjacentHTML('beforeend','<p>'+esc(c.state+' · '+(c.target?label(c.target):'Injury credit')+' · '+when(c.at))+'</p>');
+       if(!admin&&!g.opened){box.insertAdjacentHTML('beforeend','<p>Choices closed.</p>');continue;}
+       if(!admin||!pending){
+        box.insertAdjacentHTML('beforeend','<label>Replacement <select class="target">'+option('',wc?'Choose player':'Accept credit')+e.options.sort((x,y)=>label(x).localeCompare(label(y))).map(i=>option(i,label(i))).join('')+'</select></label>');
+        if(c.target)box.querySelector('.target').value=c.target;
+       }
+       if(admin){
+        if(pending){
+         box.insertAdjacentHTML('beforeend','<button class="decline">Decline request</button>');
+         box.querySelector('.decline').onclick=()=>submit({...payload,target:c.target,source:'website',action:'decline'},'Decline this request?');
+        }else{
+         box.insertAdjacentHTML('beforeend','<label>Source <select class="source"><option value="text">Text</option><option value="call">Phone call</option></select></label><label>Received <input class="received" type="datetime-local" step="1"></label><label><input type="checkbox" class="verified"> I verified this exact request arrived before kickoff</label>');
+        }
+        box.insertAdjacentHTML('beforeend','<label>Official OUT announcement <input type="datetime-local" class="announced"></label><p>Latest qualifying time · '+esc(when(g.kickoff-5400))+'</p><label><input type="checkbox" class="inactive"> Original pick was on the official inactive list</label><label><input type="checkbox" class="active"> Replacement was active for this game</label>');
+       }
+       box.insertAdjacentHTML('beforeend','<button class="save">'+(admin?'Approve permanent swap':wc?'Send swap request':'Save round choice')+'</button>');
+       box.querySelector('.save').onclick=()=>{
+        const el=cls=>box.querySelector('.'+cls);
+        const target=admin&&pending?c.target:el('target').value||null;
+        if(wc&&!target)return alert('Choose a replacement.');
+        const extra=admin?{source:pending?'website':el('source').value,announced:seconds(el('announced')),
+         inactive:el('inactive').checked,active:el('active').checked,received:pending?null:seconds(el('received')),
+         verified_request:!!el('verified')?.checked}:{};
+        submit({...payload,...extra,target,action:admin?'approve':wc?'request':'choose'},
+         (admin?'Approve permanent swap':wc?'Request permanent swap':'Save for this round')+' for '+e.name+'?\n'+who+' → '+(target?label(target):'Injury credit'));
+       };
+      }
+     }
+     if(!cards.children.length)cards.textContent=person&&!person.value?'No pending requests.':'No eligible selections.';
+    }
+    if(person)person.onchange=renderCards;
+    renderCards();
+   }
+   picker.onchange=draw;
+   draw();
+  }catch(e){message.textContent=e.message;}
+ }
+ await refresh();
+}
+
+const beforeInsuranceAdmin=loadAdmin;
+loadAdmin=async function(){
+ await beforeInsuranceAdmin();
+ if(page!=='Commissioner'||!adminKey||!$('statFields')||$('insuranceAdmin'))return;
+ const root=document.createElement('section');root.id='insuranceAdmin';
+ $('adminBody').append(root);
+ await insurancePanel(root,$('year').value,true);
+};

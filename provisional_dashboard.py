@@ -14,6 +14,10 @@ def dashboard(store, path, season):
         pool={p:(t,pos) for p,t,pos in store.db.execute('SELECT id,team,pos FROM player WHERE season=?',(season,))}
         games={g:(r,h,a) for g,r,h,a in store.db.execute('SELECT id,round,home,away FROM game WHERE season=?',(season,))}
         selected={p for e in entries for p in e['picks'].values()}
+        from insurance import adjustments
+        changes=adjustments(store,season)
+        selected.update(c['target'] for team in changes.values() for pick in team.values()
+                        for c in pick.values() if c['target'])
         expected=[(g,p) for g,(_,h,a) in games.items() for p in selected if pool[p][0] in (h,a)]
         all_keys=[(g,p) for g,(_,h,a) in games.items() for p in pool if pool[p][0] in (h,a)]
         # Use the same database transaction for a consistent view; no schema writes.
@@ -39,7 +43,7 @@ def dashboard(store, path, season):
                     snapshots[g,p]=snap
         leaders=player_leaders(pool,snapshots,rules)
         selected_snapshots={k:snapshots[k] for k in expected if k in snapshots}
-        return dict(official=False,revealed=True,entries=standings(entries,pool,games,expected,selected_snapshots,rules),leaders=leaders,games=len(games),expected=len(expected),available=len(selected_snapshots),schedule_verified=False)
+        return dict(official=False,revealed=True,entries=standings(entries,pool,games,expected,selected_snapshots,rules,changes),leaders=leaders,games=len(games),expected=len(expected),available=len(selected_snapshots),schedule_verified=False)
 
 def player_leaders(pool,snapshots,rules):
     totals={}

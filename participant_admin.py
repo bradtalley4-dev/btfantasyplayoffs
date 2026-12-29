@@ -32,4 +32,5 @@ def rename(s,y,name,new):
  with s.tx():
   if s.archived(y): raise ValueError('Archived season cannot be renamed')
   if not s.db.execute('UPDATE invite SET name=? WHERE season=? AND name=? COLLATE NOCASE',(new.strip(),y,name)).rowcount: raise ValueError('Unknown participant')
+  s.db.execute('UPDATE swap SET name=? WHERE season=? AND name=? COLLATE NOCASE',(new.strip(),y,name))
   s.db.execute('INSERT INTO audit VALUES (?,?,?)',(y,time.time(),'Participant name corrected'))

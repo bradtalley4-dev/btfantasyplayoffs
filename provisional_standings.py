@@ -6,7 +6,7 @@ from backend import conf
 from provisional import player_preview
 
 
-def standings(entries, pool, games, expected, snapshots, rules=None):
+def standings(entries, pool, games, expected, snapshots, rules=None, changes=None):
     expected=list(expected)
     if len(set(expected))!=len(expected) or not set(snapshots)<=set(expected):
         raise ValueError('Unexpected or duplicate player-game key')
@@ -25,10 +25,19 @@ def standings(entries, pool, games, expected, snapshots, rules=None):
         for slot,player in e['picks'].items():
             if player not in pool: raise ValueError('Unknown roster player')
             pr=dict.fromkeys(ROUNDS,D(0)); pb=D(0); missing=0
+            overrides=(changes or {}).get(e['name'],{}).get(player,{})
             for game,r,team,p in scores.get(player,[]):
-                if p is None or not p['complete']: pending.append((game,player)); missing+=1
-                if p is None: continue
-                points=D(p['power_points'] if slot.split('-')[0] in ('AFC','NFC') else p['points'])
+                change=overrides.get(r,{})
+                source=change.get('target') or player
+                power=slot.split('-')[0] in ('AFC','NFC')
+                if change.get('credit') is not None:
+                    points=D(change['credit'])*(D('1.25') if power else D(1))
+                else:
+                    if source!=player:
+                        p=next((snap for g,_,_,snap in scores.get(source,[]) if g==game),None)
+                    if p is None or not p['complete']: pending.append((game,source)); missing+=1
+                    if p is None: continue
+                    points=D(p['power_points'] if power else p['points'])
                 rounds[r]+=points; pr[r]+=points
                 if r=='SB' and e['pred'].get(conf(team))==team: bonus+=points*D('.25'); pb+=points*D('.25')
             players.append(dict(id=player,rounds={k:str(v) for k,v in pr.items()},bonus=str(pb),total=str(sum(pr.values(),D(0))+pb),pending_count=missing))

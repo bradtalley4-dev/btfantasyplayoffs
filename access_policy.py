@@ -36,7 +36,7 @@ def authorize(db, path, post, token, admin):
     season = row[0]
     allowed = ('/api/draft', '/api/submit', '/api/league/chat') if post else (
         '/api/me', '/api/draft', '/api/seasons')
-    if path in allowed:
+    if path in allowed or (post and path=='/api/insurance'):
         return season
     match = re.fullmatch(r'/api/(pool|research|rules|scoreboard|update-status|dashboard|standings|public|provisional-standings)/(\d{4})', path)
     if post or not match or match[2] != season:

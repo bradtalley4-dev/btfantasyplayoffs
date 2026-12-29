@@ -26,8 +26,8 @@ class Store:
  CREATE TABLE IF NOT EXISTS participant_draft(token_hash TEXT PRIMARY KEY REFERENCES invite(token_hash), payload TEXT NOT NULL, revision INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS audit(season TEXT REFERENCES season(id), at REAL, event TEXT);
  ''')
-  import league
-  self.db.executescript(league.SCHEMA)
+  import league, insurance
+  self.db.executescript(league.SCHEMA + insurance.SCHEMA)
  @contextmanager
  def tx(self):
   self.db.execute('BEGIN IMMEDIATE')

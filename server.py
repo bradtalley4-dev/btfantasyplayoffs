@@ -247,6 +247,11 @@ class Handler(BaseHTTPRequestHandler):
       with path.open('rb') as f: shutil.copyfileobj(f,self.wfile)
     except OSError: self.close_connection=True
     finally: DIAGNOSTIC_LOCK.release()
+   elif self.path in ('/api/admin/insurance','/api/insurance') and post:
+    from insurance import handle
+    commissioner=self.path=='/api/admin/insurance'
+    if commissioner and (not ADMIN or not hmac.compare_digest(token,ADMIN)): raise PermissionError('Administrator credential required')
+    self.reply(200,handle(s,d,admin=commissioner,token=token))
    elif self.path=='/api/me' and not post:
     row=s.db.execute('SELECT season,name FROM invite WHERE token_hash=?',(digest(token),)).fetchone()
     if not row: raise PermissionError('Invalid invitation')
@@ -534,7 +539,12 @@ class Handler(BaseHTTPRequestHandler):
     archive=s.db.execute('SELECT snapshot FROM archive WHERE id=?',(y,)).fetchone()
     saved=json.loads(archive[0]) if archive else {}
     self.reply(200,dict(rules=saved.get('rules') or s.rules(y),opponent_only=bool(archive and saved.get('recovery_scope')!='all')))
-   elif (m:=re.fullmatch(r"/api/dashboard/(\d{4})",self.path)) and not post: self.reply(200,s.dashboard(m[1]))
+   elif (m:=re.fullmatch(r"/api/dashboard/(\d{4})",self.path)) and not post:
+    from insurance import notices
+    result=s.dashboard(m[1])
+    pending=notices(s,m[1],token)
+    if pending: result['insurance_due']=pending
+    self.reply(200,result)
    elif (m:=re.fullmatch(r"/api/standings/(\d{4})",self.path)) and not post: self.reply(200,s.standings(m[1]))
    elif (m:=re.fullmatch(r'/api/public/(\d{4})',self.path)) and not post: self.reply(200,s.public(m[1]))
    elif self.path=='/api/admin/stat-context' and post:

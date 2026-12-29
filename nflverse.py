@@ -34,6 +34,14 @@ def schedule(store,season,path,*,trust_results=False, report_results=False):
                 hs,aws=(int(row[k]) for k in ('home_score','away_score'))
                 if hs-aws!=int(row['result']) or hs==aws or min(hs,aws)<0: raise ValueError('Invalid result')
                 d.update(status='final' if trust_results else 'reported',home_score=hs,away_score=aws)
+            if row.get('gameday') and row.get('gametime'):
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                try:
+                    local=datetime.strptime(row['gameday']+' '+row['gametime'],'%Y-%m-%d %H:%M')
+                    d['kickoff']=int(local.replace(tzinfo=ZoneInfo('America/New_York')).timestamp())
+                except ValueError:
+                    pass
             snapshots.append(d)
     if not snapshots: raise ValueError('No postseason schedule rows')
     # Do not downgrade an existing live/final game with a schedule-only snapshot.
@@ -45,6 +53,9 @@ def schedule(store,season,path,*,trust_results=False, report_results=False):
             old=existing.get(d['game'],{})
             if d['status']=='scheduled' and old.get('status') in ('live','halftime','final','postponed','reported'): continue
             if d['status']=='reported' and old.get('status')=='final': continue
+            if d.get('kickoff') and d['status']=='scheduled':
+                store.db.execute("INSERT OR IGNORE INTO kickoff VALUES (?,?,?,?)",
+                                 (season,d['game'],d['kickoff'],'schedule'))
             if all(old.get(k)==d.get(k) for k in ('game','round','home','away','status','home_score','away_score')): continue
             save(store,season,d,in_transaction=True); applied+=1
     return {'schedule_rows':len(snapshots),'applied':applied,'trusted_results':trust_results}
