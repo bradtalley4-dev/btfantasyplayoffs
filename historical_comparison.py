@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from decimal import Decimal
 
 from identity import canonical
-from provider_diagnostic import normalize_position, number
+from provider_diagnostic import normalize_position, number, position_conflict
 from provider_identity import translate
 from provider_workflow import name_key, suffix_key
 from scoring import BASE, FORCED, new_season_rules
@@ -101,11 +101,14 @@ def compare_reference(rows, games, ref, identities):
                     reason=reasons.get(item['player_id'], item['reason']))
     seen, differences, events, checks, matches = set(), [], [], [], []
     counts = {k:Counter() for k in (*BASE,FORCED) if k not in TOUCHDOWNS}
+    conflicts = []
     for row in matched:
         key = row['game_id'], row['player_id']
         seen.add(key)
         record = ref[key]
         pos = normalize_position(record.get('position') or row.get('position'))
+        if conflict := position_conflict(*key, row, record, pos):
+            conflicts.append(conflict)
         weights = rules.get(pos)
         info = dict(game=key[0], player=row['player_name'], team=row['team'],
                     provider_id=row['provider_id'], reference_id=key[1],
@@ -149,7 +152,7 @@ def compare_reference(rows, games, ref, identities):
                 events.append(dict(game=key[0], player=name, category=k, value=str(value), matched=key in seen))
     from reliability import alias_suggestions
     aliases = alias_suggestions(unresolved,missing,mapping,identities)
-    return dict(aliases=aliases,records=len(ref), games=len(pairs), matched=len(seen), unresolved=unresolved,
+    return dict(position_conflicts=conflicts, aliases=aliases,records=len(ref), games=len(pairs), matched=len(seen), unresolved=unresolved,
                 unmatched_reference=sorted(set(ref)-seen), categories=counts, matches=matches,
                 methods=Counter(m['method'] for m in matches), missing_players=missing,
                 differences=differences, events=events, touchdowns=checks)

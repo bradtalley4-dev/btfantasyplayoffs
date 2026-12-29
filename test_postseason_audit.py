@@ -191,3 +191,20 @@ def test_review_only_aliases():
     assert not alias_suggestions(rows,ref,{'1':'G'},{'13':'00-123'})
     assert not alias_suggestions(rows,ref,{'1':'H'}, {})
     assert not alias_suggestions(rows,[dict(ref[0],team='BUF')],{'1':'G'}, {})
+
+
+def test_position_conflicts_visible_in_both_diagnostics():
+    from historical_comparison import compare_reference
+    from provider_diagnostic import compare
+    game = '2025_19_BUF_JAX'
+    ref = {(game,'a'):dict(team='BUF', position='LB', player_display_name='Test Player')}
+    row = normalize(dict(player=dict(id=1,last_name='Test Player',position='Defensive End'),
+                         game=dict(id=8),team=dict(abbreviation='BUF')))
+    audit = compare_reference([row],{'8':dict(teams=('BUF','JAX'))},ref,{})
+    single = compare(ref,[dict(row,game_id=game,player_id='a')])
+    assert audit['position_conflicts'] == single['position_conflicts'] == [
+        dict(game=game, player_id='a', name='Test Player', team='BUF',
+             provider='Defensive End', reference='LB', scoring_position='LB')]
+    assert audit['matches'][0]['position']=='LB'
+    row['position']='Linebacker'
+    assert not compare(ref,[dict(row,game_id=game,player_id='a')])['position_conflicts']

@@ -750,6 +750,7 @@ function offerCandidateComparison(out,report,year,game){
    result.textContent=[d.reference_game,(d.counts.matched||0)+' matched of '+rows.length+' candidates',
     total('equal')+' equal · '+total('different')+' different · '+total('unavailable')+' unavailable',
     d.missing_nonzero_reference.length+' missing nonzero statistics among mapped players',
+    ...(d.position_conflicts||[]).map(p=>p.name+' ('+p.team+') · provider '+p.provider+' · reference '+p.reference+' · scoring '+p.scoring_position),
     'Unverified historical diagnostic',JSON.stringify(d,null,2)].join('\n');
   }catch(e){result.textContent=e.message}
   finally{button.disabled=false}

@@ -713,9 +713,20 @@ function showPostseasonAudit(box,r,job){
  if(!c)box.insertAdjacentHTML('beforeend','<p>Comparison unavailable. Check the reference file and identity registry.</p>');
  else {
   const measured=c.differences.filter(d=>d.impact);
+  const nonzero=row=>Object.entries(row.stats||{}).filter(([,v])=>Number(v)).map(([k,v])=>statLabel(k)+' '+v).join(', ');
+  const unmatched=[...c.unresolved.map(d=>[d.game_id,'Provider',d.team,d.player,nonzero(d)]),
+                   ...c.missing_players.map(d=>[d.game,'nflverse',d.team,d.player,nonzero(d)])].filter(row=>row[4]);
+  const totals=key=>Object.values(c.categories).reduce((sum,v)=>sum+(v[key]||0),0);
+  const extra=c.differences.filter(d=>d.category==='def_tackles_solo'&&d.provider!=null&&d.reference!=null&&Number(d.provider)-Number(d.reference)===1);
   const describe=signals=>Object.entries(signals).map(([k,v])=>statLabel(k)+' '+(v||'—')).join(', ');
   const points=d=>[d.base,d.power,d.bonus,d.power_bonus].map(fmt);
   box.insertAdjacentHTML('beforeend',`<p><strong>${c.matched} matched</strong> · ${c.methods.approved||0} approved · ${c.methods.historical||0} historical suggestions · ${c.unresolved.length} unmatched provider · ${c.missing_players.length} unmatched nflverse across ${c.games} reference games.</p>
+  <h4>Postgame review</h4>
+  <p>${totals('equal')} equal · ${totals('different')} different · ${totals('unavailable')} unavailable. Touchdown checks appear separately.</p>
+  <p>${extra.length} player records with one extra provider solo tackle. Verify each against the final gamebook before correcting a score.</p>
+  ${sections('Position disagreements',['Game','Team','Player','Provider','Reference','Scoring group'],(c.position_conflicts||[]).map(p=>[p.game,p.team,p.name,p.provider,p.reference,p.scoring_position]),true)}
+  ${sections('Unmatched records with nonzero stats',['Game','Source','Team','Player','Statistics'],unmatched,true)}
+  <p>Keep live totals provisional. Confirm identities and use the published roster position. Check missing stats and overlapping touchdown reports before commissioner sign-off. This audit applies no corrections.</p>
   <p>Historical suggestions use unique names within a team and game. They never update approved identities. Check names before relying on comparisons.</p>
   <p role="note"><strong>${c.matched?measured.length+' measurable scoring differences · '+(c.differences.length-measured.length)+' without estimates · '+c.touchdowns.length+' matched touchdown checks':'No records could be compared.'}</strong></p>
   <p>Estimates use provider minus nflverse and default season rules. Bonus columns show the extra amount for a correct Super Bowl pick. Missing values and unrecognized positions have no estimate. Touchdown signals are never added together.</p>

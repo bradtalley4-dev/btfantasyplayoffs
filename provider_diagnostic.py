@@ -32,7 +32,17 @@ def reference(path,season):
     if not rows: raise ValueError('No reference records')
     return rows
 
+def position_conflict(game, pid, row, record, position):
+    provider = normalize_position(row.get('position'))
+    if not provider or provider in EXCLUDED or not position or provider == position:
+        return None
+    return dict(game=game, player_id=pid, name=record.get('player_display_name'),
+                team=record.get('team'), provider=row.get('position'),
+                reference=record.get('position'), scoring_position=position)
+
+
 def compare(ref, snapshots, approved_positions=None):
+    conflicts=[]
     approved_positions=approved_positions or {}
     seen=set(); matched=set(); counts=Counter(); categories={k:Counter() for k in (*BASE,FORCED)}; differences=[]; unmatched=[]
     for s in snapshots:
@@ -48,7 +58,9 @@ def compare(ref, snapshots, approved_positions=None):
         provider_pos=normalize_position(s.get('position'))
         if provider_pos is None: counts['provider_position_unknown']+=1
         elif provider_pos in EXCLUDED: counts['provider_position_ineligible']+=1
-        elif pos is not None and provider_pos!=pos: counts['position_disagreement']+=1
+        elif conflict := position_conflict(*key, s, r, pos):
+            counts['position_disagreement']+=1
+            conflicts.append(conflict)
         delta=Decimal(0); complete=True; changes={}
         for k in weights['QB']:
             a=number(r.get(k)); b=number(s['stats'].get(k))
@@ -62,7 +74,7 @@ def compare(ref, snapshots, approved_positions=None):
         if not rules: counts['unknown_scoring_position']+=1
         if changes or not complete or not rules:
             differences.append(dict(game_id=key[0],player_id=key[1],name=r.get("player_display_name"),changes=changes,complete=complete,point_delta=str(delta) if complete and rules else None, comparable_point_delta=str(delta) if rules else None))
-    return dict(reference_records=len(ref),provider_records=len(seen),counts=dict(counts),categories={k:dict(v) for k,v in categories.items()},unmatched=unmatched,reference_only=sorted(set(ref)-matched),differences=differences,provider_accuracy_verified=False)
+    return dict(position_conflicts=conflicts,reference_records=len(ref),provider_records=len(seen),counts=dict(counts),categories={k:dict(v) for k,v in categories.items()},unmatched=unmatched,reference_only=sorted(set(ref)-matched),differences=differences,provider_accuracy_verified=False)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__); p.add_argument('reference_csv'); p.add_argument('season'); p.add_argument('snapshots_json'); a=p.parse_args()
