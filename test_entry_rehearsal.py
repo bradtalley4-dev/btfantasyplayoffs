@@ -58,8 +58,30 @@ def test_practice_http(tmp_path,monkeypatch):
             call(tour,'bad',{},403)
             assert call(tour,'secret',{})==dict(players=462)
             call(start,'bad',{},403)
+            injury='/api/admin/injury-rehearsal'
+            call(injury,'bad',dict(action='start'),403)
+            demo=call(injury,'secret',dict(action='start'))
+            jo,lee=[i['token'] for i in demo['invitations']]
+            view=call(injury,'secret',dict(session=jo))
+            wc=view['games'][0]
+            assert wc['round']=='WC' and wc['opened']
+            change=dict(season='2026',game='WC',player='BUFDL',target='BUFDB',
+                        kickoff=wc['kickoff'],confirmed=True,action='request')
+            call(prefix+'insurance',jo,change)
+            view=call(injury,'secret',dict(session=jo))
+            pending=next(e for pick in view['games'][0]['affected'] for e in pick['entries']
+                         if e['choice'].get('state')=='requested')
+            approve=dict(change,action='approve',name='Jo',session=jo,source='website',
+                         inactive=True,active=True,announced=wc['kickoff']-7200,previous=pending['choice']['at'])
+            call(injury,jo,approve,403)
+            call(injury,'secret',approve)
+            assert call(prefix+'me',jo)['receipt']['picks']['BUF-D']=='BUFDB'
+            assert call(prefix+'me',lee)['receipt']['picks']['BUF-D']=='BUFDL'
+            result=call(injury,'secret',dict(session=jo,action='finish',confirmed=True))
+            assert result['entries'][0]['total']==40
             data=call(start,'secret',{})
             a,b=[i['token'] for i in data['invitations']]
+            call(injury,'secret',dict(session=a),403)
             call(prefix+'me','other',status=403)
             call(prefix+'admin/close',a,{},403)
             assert call(prefix+'me',a)['name']=='Practice Alex'
@@ -80,11 +102,12 @@ def test_practice_http(tmp_path,monkeypatch):
             chat=call(prefix+'league/chat',b,dict(season='2026'))
             assert chat['messages'][0]['name']=='Practice Alex'
             monkeypatch.setenv('BT_MODE','production')
+            call(injury,'secret',dict(action='start'),403)
             call(tour,'secret',{},403)
             call(start,'secret',{},403)
             call(prefix+'me',a,status=403)
             monkeypatch.setenv('BT_MODE','staging')
-            entry_rehearsal.expire([digest(a),digest(b)])
+            entry_rehearsal.expire([digest(i) for i in (a,b,jo,lee)])
             call(prefix+'me',a,status=403)
             assert not db.exists()
         finally:

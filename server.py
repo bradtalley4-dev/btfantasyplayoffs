@@ -93,7 +93,7 @@ class Handler(BaseHTTPRequestHandler):
    self.reply(429,{'error':'Too many requests; retry later'}); return
   audit_request=post and self.path=='/api/admin/postseason-audit'
   rehearsal_request=post and self.path=='/api/admin/rehearsal'
-  preview_request=post and self.path in ('/api/admin/research-preview','/api/admin/entry-rehearsal','/api/admin/commissioner-rehearsal')
+  preview_request=post and self.path in ('/api/admin/injury-rehearsal','/api/admin/research-preview','/api/admin/entry-rehearsal','/api/admin/commissioner-rehearsal')
   snap_request=post and self.path=='/api/admin/snap-review'
   s=None if snap_request or practice or audit_request or rehearsal_request or preview_request else Store(DB)
   try:
@@ -138,6 +138,11 @@ class Handler(BaseHTTPRequestHandler):
     except (RuntimeError,OSError) as e:
      self.reply(503,{'error':str(e) if str(e).startswith('Provider HTTP ') else 'Snap feed unavailable'})
     finally: DIAGNOSTIC_LOCK.release()
+   elif self.path=='/api/admin/injury-rehearsal' and post:
+    if DEMO or os.getenv('BT_MODE','staging')!='staging' or not ADMIN or not hmac.compare_digest(token,ADMIN):
+     raise PermissionError('Staging commissioner required')
+    import insurance_demo
+    self.reply(200,insurance_demo.run(d))
    elif preview_request:
     if os.environ.get('BT_MODE','staging')!='staging' or not ADMIN or not hmac.compare_digest(token,ADMIN):
      raise PermissionError('Staging commissioner required')

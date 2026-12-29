@@ -14,7 +14,7 @@ _lock = threading.Lock()
 TTL = 7200
 READ = {'/api/me','/api/draft','/api/seasons','/api/pool/2026','/api/rules/2026',
         '/api/research/2026','/api/dashboard/2026','/api/update-status/2026'}
-WRITE = {'/api/draft','/api/submit','/api/league/chat'}
+WRITE = {'/api/insurance','/api/draft','/api/submit','/api/league/chat'}
 
 
 def expire(keys):
@@ -39,14 +39,20 @@ def start():
         store.new_season('2026',deadline,draft['teams'],draft['players'])
         invitations=[dict(name=name,token=store.invite('2026',name))
                      for name in ('Practice Alex','Practice Jordan')]
+    return register(folder,invitations,deadline,len(draft['players']))
+
+
+def register(folder,invitations,deadline,players):
     keys=[digest(i['token']) for i in invitations]
     with _lock:
+        if len(_sessions)+len(keys)>10:
+            raise ValueError('Five rehearsals are already open. Use an existing link or wait for expiry.')
         for key in keys:
             _sessions[key]=(deadline,folder)
     timer=threading.Timer(TTL,expire,args=(keys,))
     timer.daemon=True
     timer.start()
-    return dict(invitations=invitations,deadline=deadline,players=len(draft['players']))
+    return dict(invitations=invitations,deadline=deadline,players=players)
 
 
 def open_store(folder):

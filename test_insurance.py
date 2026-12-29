@@ -10,25 +10,7 @@ import scoreboard
 from insurance import handle, base_credit
 from lifecycle import LifecycleStore
 
-YEAR='2026'
-
-def fixture(s):
-    teams='BUF BAL CIN CLE DEN HOU KC PHI DAL NYG SEA SF LAR DET'.split()
-    players=[dict(id=t+p,name=t+' '+p,team=t,pos=p,reference_games=10,reference_ppg=20)
-             for t in teams for p in ('QB','RB','WR','TE','DL','LB','DB')]
-    players.append(dict(id='backup',name='Backup QB',team='BUF',pos='QB'))
-    s.new_season(YEAR,time.time()+3600,teams,players)
-    picks={t+'-O':t+p for t,p in zip(teams,['QB']*3+['RB']*4+['WR']*5+['TE']*2)}
-    picks.update({t+'-D':t+'DL' for t in teams})
-    picks.update({'AFC-O':'BUFRB','NFC-O':'PHIQB','AFC-D':'BUFLB','NFC-D':'PHILB'})
-    tokens=[]
-    for name in ('Jo','Lee'):
-        token=s.invite(YEAR,name)
-        tokens.append(token)
-        s.submit(token,picks,dict(AFC='BUF',NFC='PHI'))
-    s.close(YEAR)
-    s.reveal(YEAR)
-    return tokens
+from insurance_demo import YEAR, fixture
 
 class InsuranceTest(unittest.TestCase):
     def setUp(self):

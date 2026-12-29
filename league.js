@@ -192,7 +192,7 @@ render=function(){
  }
  originalLeagueRender();
  if(page!=='Submit entry'||!official||official.season!==y)return;
- if(official.submitted&&!practicing){
+ if(official.submitted&&(!practicing||injuryPractice)){
   const section=document.createElement('section');
   $('main').prepend(section);
   insurancePanel(section,y,false);
@@ -522,10 +522,10 @@ function coverageGroups(data,played){
 }
 
 // Submitted entries stay locked. Only game-specific decisions use this endpoint.
-async function insurancePanel(root,season,admin){
- const endpoint=admin?'/api/admin/insurance':'/api/insurance';
+async function insurancePanel(root,season,admin,session=null){
+ const endpoint=session?'/api/admin/injury-rehearsal':admin?'/api/admin/insurance':'/api/insurance';
  const token=admin?adminKey:inviteToken;
- const request=body=>api(endpoint,{season,...body},token);
+ const request=body=>api(endpoint,{season,session,...body},token);
  root.className='panel insurance';
  root.innerHTML='<h2>Injury Insurance</h2><p role="status"></p><div class="decisions"></div>';
  const message=root.querySelector('p'), body=root.querySelector('.decisions');
@@ -673,3 +673,78 @@ loadAdmin=async function(){
  $('adminBody').append(root);
  await insurancePanel(root,$('year').value,true);
 };
+
+const beforeInjuryDemo=loadAdmin;
+loadAdmin=async function(){
+ await beforeInjuryDemo();
+ if(!/*REHEARSAL_ENABLED*/true||page!=='Commissioner'||!adminKey||!$('adminBody')||$('injuryDemo'))return;
+ const demo=document.createElement('section');
+ demo.id='injuryDemo';demo.className='panel';
+ demo.innerHTML='<h2>Injury rehearsal</h2><p>Two fictional participants in a temporary competition. Links expire in two hours or on server restart. Keep this commissioner tab open.</p><button type="button">Start injury rehearsal</button><div role="status"></div>';
+ $('adminBody').append(demo);
+ const launch=demo.querySelector('button'),status=demo.lastElementChild;
+ launch.onclick=async()=>{
+  launch.disabled=true;
+  const route='/api/admin/injury-rehearsal';
+  try{
+   const data=await api(route,{action:'start'},adminKey);
+   const session=data.invitations[0].token;
+   status.textContent='Private practice links · ';
+   for(const person of data.invitations){
+    const link=document.createElement('a');
+    link.href='/#practice='+encodeURIComponent(person.token)+'&injury=1';
+    link.target='_blank';link.rel='noopener noreferrer';link.textContent='Open '+person.name;
+    status.append(link,'  ');
+   }
+   const guide=document.createElement('div');
+   guide.innerHTML=`<ol>
+    <li>Open Jo. Under WC request BUF DL → BUF DB before kickoff (30 minutes). Return here and refresh decisions.</li>
+    <li>Approve the pending request. For this practice game use an OUT announcement two hours before kickoff and confirm both active-list checks.</li>
+    <li>Select Lee under WC and record a text or call for BUF QB → Backup QB. Use the actual practice request time.</li>
+    <li>Select DIV and approve BUF LB, the defensive Power Player, for both entries. Open Lee and choose BUF DB. Leave Jo on the automatic credit.</li>
+    <li>Finish to simulate kickoff and score both games. Following these steps gives Jo 52.50 and Lee 33.00.</li></ol>`;
+   const root=document.createElement('section'),finish=document.createElement('button'),result=document.createElement('div');
+   demo.append(guide,root,finish,result);
+   finish.textContent='Finish rehearsal and show scores';
+   finish.onclick=async()=>{
+    if(!confirm('Close both practice games now and score fictional entries?'))return;
+    finish.disabled=true;
+    try{
+     const scores=await api(route,{action:'finish',session,confirmed:true},adminKey);
+     result.innerHTML='<h3>Rehearsal scores</h3>'+table(['Name','Wild Card','Divisional','Total'],scores.entries.map(e=>[esc(e.name),fmt(e.rounds.WC),fmt(e.rounds.DIV),fmt(e.total)]));
+     root.replaceChildren();
+    }catch(e){result.textContent=e.message;finish.disabled=false;}
+   };
+   await insurancePanel(root,'2026',true,session);
+  }catch(e){status.textContent=e.message;launch.disabled=false;}
+ };
+};
+
+// A one-game diagnostic only. Candidate IDs never enter the identity registry.
+function offerCandidateComparison(out,report,year,game){
+ if(!/*REHEARSAL_ENABLED*/true)return;
+ const rows=report.mapping_suggestions||[];
+ if(!rows.length)return;
+ const ids=Object.fromEntries(rows.map(p=>[p.provider_id,p.reference_id]));
+ if(Object.keys(ids).length!==rows.length||new Set(Object.values(ids)).size!==rows.length)return;
+ const panel=document.createElement('section');
+ panel.innerHTML='<h3>Candidate scoring comparison</h3><p>Review the suggested IDs for '+esc(game)+'. This test saves no identities, scores or review records.</p>'+
+  '<details><summary>Review '+rows.length+' candidates</summary>'+table(['Team','Name','Provider','Reference'],rows.map(p=>[p.team,p.name,p.provider_id,p.reference_id].map(esc)))+'</details>'+
+  '<button>Compare '+rows.length+' candidates</button><pre style="white-space:pre-wrap;overflow-wrap:anywhere"></pre>';
+ out.before(panel);
+ const button=panel.querySelector('button'),result=panel.querySelector('pre');
+ button.onclick=async()=>{
+  if(!confirm('Compare '+rows.length+' suggested mappings for '+game+' for diagnostic purposes only?'))return;
+  button.disabled=true;result.textContent='Comparing…';
+  try{
+   const d=await api('/api/admin/provider-compare',{year,game,player_map:ids,provider_game:'',reuse_approved:false,stage_review:false},adminKey);
+   const total=field=>Object.values(d.categories).reduce((n,c)=>n+(c[field]||0),0);
+   result.textContent=[d.reference_game,(d.counts.matched||0)+' matched of '+rows.length+' candidates',
+    total('equal')+' equal · '+total('different')+' different · '+total('unavailable')+' unavailable',
+    d.missing_nonzero_reference.length+' missing nonzero statistics among mapped players',
+    'Unverified historical diagnostic',JSON.stringify(d,null,2)].join('\n');
+  }catch(e){result.textContent=e.message}
+  finally{button.disabled=false}
+ };
+ return panel;
+}
