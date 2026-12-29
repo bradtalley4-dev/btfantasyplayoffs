@@ -47,6 +47,9 @@ def refresh(path, season, game, *, client=None):
                     live={k:v for k,v in old['values'].items() if old['sources'][k]=='live'}
                     live.update({k:v['live'] for k,v in old['disputes'].items()})
                 live.update({k:v for k,v in r['stats'].items() if k in fields})
+                from scoring import FORCED
+                if FORCED in fields:
+                    live[FORCED]=None
                 result=evidence(live,supplemental,old,r.get('candidate_components',{}))
                 changed+=review.save_snapshot((season,game,p),old,result)
             return dict(official=False,game=game,provider_game=external,received=len(rows),matched=len(accepted),changed=changed,unresolved=unresolved,mapping_suggestions=suggestions(rows,ref,mapping),coverage_verified=False)

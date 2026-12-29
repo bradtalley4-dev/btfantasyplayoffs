@@ -77,3 +77,36 @@ def test_forced_reports_are_not_added():
     assert value(forced_fumbles=0)=='0'
     assert value(forced_fumbles=1,fumbles_forced=1)=='1'
     assert value(forced_fumbles=1,fumbles_forced=0) is None
+
+
+def test_postgame_only_force_and_correction():
+    from hybrid_preview import evidence
+    from stat_controls import missing_observations
+    from provisional import player_preview
+    rules=new_season_rules('2026')
+    live=dict.fromkeys(rules['DL'],0)
+    live[FORCED]=3
+    first=evidence(live,{},None)
+    assert first['values'][FORCED] is None and FORCED in first['pending']
+    for count in (2,1,0):
+        snap=evidence(live,{FORCED:count},first)
+        assert snap['sources'][FORCED]=='supplement'
+        assert FORCED not in snap['disputes'] and not missing_observations(snap)
+        result=player_preview(dict(snap,revision=1,decisions={}),'DL',rules)
+        assert float(result['points'])==count*8
+        assert float(result['power_points'])==count*10
+        first=snap
+
+
+def test_edge_labels_do_not_change_primary_position(tmp_path):
+    from registry_workflow import approve_bulk
+    from backend import display_positions
+    assert display_positions('00-0036192','A.J. Epenesa','LB')==['DL','LB']
+    path=tmp_path/'db'
+    populate(path,1)
+    s=LifecycleStore(path)
+    with closing(s.db):
+        s.db.execute("INSERT INTO player SELECT season,'00-1234567','Test Edge',team,pos FROM player WHERE pos='DL' LIMIT 1")
+        approve_bulk(path,[dict(provider_id='123',reference_id='00-1234567',position='DL',provider_position='LB')],True)
+        rows=[p for p in s.pool('2099') if p['id']=='00-1234567']
+        assert len(rows)==1 and rows[0]['positions']==['DL','LB'] and rows[0]['pos']=='DL'

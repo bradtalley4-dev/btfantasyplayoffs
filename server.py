@@ -58,6 +58,15 @@ def seed():
  for y,pool in POOLS.items():
   if not s.db.execute('SELECT 1 FROM season WHERE id=?',(y,)).fetchone(): s.create(y,time.time()+86400*7,sorted({p['team'] for p in pool}),pool)
  s.db.close()
+def display_pool(draft):
+    from backend import edge_ids, display_positions
+    with closing(sqlite3.connect(DB)) as db:
+        edges=edge_ids(db)
+    for p in draft['players']+draft.get('excluded_players',[]):
+        p['positions']=display_positions(p['id'],p['name'],p['pos'],edges)
+    return review_pool(draft)
+
+
 class Handler(BaseHTTPRequestHandler):
  def setup(self):
   super().setup(); self.connection.settimeout(15)
@@ -278,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
      provider=HTTPSProvider(f'https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_{year}.csv') if type(year) is int else None
      seed_url=os.environ.get('BT_CONFIRMED_SEEDS_URL','')
      seed_provider=HTTPSProvider(seed_url) if seed_url and not d.get('bye') else None
-     self.reply(200,review_pool(POOL_APPROVAL.preview(download_draft(year,d.get('week'),d.get('bye',[]),stats_provider=provider,seeds_provider=seed_provider))))
+     self.reply(200,display_pool(POOL_APPROVAL.preview(download_draft(year,d.get('week'),d.get('bye',[]),stats_provider=provider,seeds_provider=seed_provider))))
     except OSError: self.reply(503,{'error':'Roster or schedule download unavailable; no data changed'})
     finally: DIAGNOSTIC_LOCK.release()
    elif self.path in ('/api/admin/identity-job-start','/api/admin/identity-job-status','/api/admin/identity-job-cancel') and post:
@@ -397,10 +406,10 @@ class Handler(BaseHTTPRequestHandler):
      self.reply(200,result)
    elif self.path=='/api/admin/pool-exclude' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
-    self.reply(200,review_pool(POOL_APPROVAL.exclude(d.get('draft_token'),d.get('ids'))))
+    self.reply(200,display_pool(POOL_APPROVAL.exclude(d.get('draft_token'),d.get('ids'))))
    elif self.path=='/api/admin/pool-restore' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
-    self.reply(200,review_pool(POOL_APPROVAL.restore(d.get('draft_token'),d.get('ids'))))
+    self.reply(200,display_pool(POOL_APPROVAL.restore(d.get('draft_token'),d.get('ids'))))
    elif self.path=='/api/admin/browser-test' and post:
     if not ADMIN or not hmac.compare_digest(token,ADMIN): raise PermissionError('Administrator credential required')
     from browser_test import create_invitation, create_completed

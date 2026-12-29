@@ -298,13 +298,13 @@ def historical_pool(**sources):
 
 def historical_research(**sources):
     from lifecycle import LifecycleStore
-    from backend import player_positions
+    from backend import display_positions
     draft=historical_pool(**sources)
     store=LifecycleStore(':memory:')
     try:
         store.new_season('2026',time.time()+3600,draft['teams'],draft['players'])
         detail=summaries(store,'2026',True)
-        players=[dict(id=p['id'],name=p['name'],team=p['team'],pos=p['pos'],positions=player_positions(p['name'],p['pos']),**detail[p['id']])
+        players=[dict(id=p['id'],name=p['name'],team=p['team'],pos=p['pos'],positions=display_positions(p['id'],p['name'],p['pos']),**detail[p['id']])
                  for p in draft['players']]
         if not any(p.get('reference_games') for p in players):
             raise ValueError('No matching 2025 regular-season games')

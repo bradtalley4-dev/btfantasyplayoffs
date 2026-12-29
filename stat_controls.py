@@ -160,9 +160,11 @@ def recovery(row):
 
 
 def missing_observations(snapshot):
+    # Forced fumbles are expected only from the postgame feed.
+    from scoring import FORCED
     return {k for k,v in snapshot.get('values',{}).items()
             if snapshot['sources'][k]=='supplement' and v is not None and float(v)
-            and k not in TOUCHDOWNS and k not in snapshot['disputes']}
+            and k != FORCED and k not in TOUCHDOWNS and k not in snapshot['disputes']}
 
 
 def import_values(db, key, values):

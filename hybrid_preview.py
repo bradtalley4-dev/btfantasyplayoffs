@@ -13,7 +13,11 @@ def preview(live, postgame=None, previous=None):
     if any(FORCED in row for row in (live,postgame,previous)): fields.append(FORCED)
     for k in fields:
         a=number(live.get(k)); b=number(postgame.get(k)); old=number(previous.get(k))
-        if k in TOUCHDOWNS:
+        if k == FORCED:
+            # Only a postgame observation can supply this credit, including explicit zero.
+            v=b
+            source='supplement' if b is not None else 'unknown'
+        elif k in TOUCHDOWNS:
             v=b if b is not None else old
             source='supplement' if b is not None else 'retained'
         else:

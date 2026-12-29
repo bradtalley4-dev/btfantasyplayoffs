@@ -23,6 +23,11 @@ class LiveRefreshTests(unittest.TestCase):
     with r.db:
      r.db.execute('UPDATE review_snapshot SET payload=? WHERE season=? AND game=? AND player=?',(json.dumps(preview({'passing_tds':2},{'passing_tds':1,'def_tds':0})),y,g,p))
     r.close()
+    # A legacy snapshot gains a pending forced-fumble field once.
+    self.assertEqual(refresh(path,y,g,client=Fake())['changed'],1)
+    r=ReviewStore(path)
+    self.assertIn('def_fumbles_forced',r.get(y,g,p)['pending'])
+    r.close()
     self.assertEqual(refresh(path,y,g,client=Fake())['changed'],0)
     class Corrected(Fake):
      def game_stats(self,g): return [dict(player_id='1',game_id='10',team='BUF',stats={'passing_tds':3})]

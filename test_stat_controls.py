@@ -450,7 +450,14 @@ def test_forced_fumbles_reconcile_and_protect(competition):
     assert store.dashboard(Y)['leaders'][0]['score']==0
     refresh(path,Y,G,client=Feed(forced_fumbles=1))
     reconcile(path,Y,{(G,P):dict(ZERO,team='BUF',def_fumbles_forced=2)})
-    assert review.get(*KEY)['disputes']['def_fumbles_forced']=={'live':'1','supplement':'2'}
+    for _ in range(2):
+        snap=review.get(*KEY,raw=True)
+        assert snap['values']['def_fumbles_forced']=='2'
+        assert snap['sources']['def_fumbles_forced']=='supplement'
+        assert 'def_fumbles_forced' not in snap['disputes']
+        refresh(path,Y,G,client=Feed(forced_fumbles=3))
+    assert review.get(*KEY)['values']['def_fumbles_forced']=='2'
+    assert store.dashboard(Y)['leaders'][0]['score']==0
 
 
 def test_two_forced_fumbles_super_bowl(competition):

@@ -48,4 +48,4 @@ def approve_manual(jobs,drafts,path,job_id,confirmed,provider_id,reference_id):
     a,b=observed[0],refs[0]
     if canonical(a['team'])!=canonical(b['team']) or not (a['provider_position']==b['pos'] or {a['provider_position'],b['pos']}=={'DL','LB'}):
         raise ValueError('Incompatible team or position')
-    return drafts.with_current(report['draft_token'],lambda: approve_bulk(path,[dict(provider_id=provider_id,reference_id=reference_id)],True))
+    return drafts.with_current(report['draft_token'],lambda: approve_bulk(path,[dict(provider_id=provider_id,reference_id=reference_id,provider_position=a['provider_position'],position=b['pos'])],True))

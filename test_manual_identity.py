@@ -15,7 +15,7 @@ class ManualIdentityTest(unittest.TestCase):
         jobs=Mock(); jobs.status.return_value=dict(state='complete',result=report)
         with patch('recovered_identity.approve_bulk') as bulk:
             approve_manual(jobs,drafts,'db','job',True,'123','00-1')
-            bulk.assert_called_once_with('db',[dict(provider_id='123',reference_id='00-1')],True)
+            bulk.assert_called_once_with('db',[dict(provider_id='123',reference_id='00-1',provider_position='LB',position='DL')],True)
             for confirmed,pid,rid in [(False,'123','00-1'),(True,'999','00-1'),(True,'123','00-2')]:
                 with self.assertRaises(ValueError): approve_manual(jobs,drafts,'db','job',confirmed,pid,rid)
             pool[0]['team']='DEN'

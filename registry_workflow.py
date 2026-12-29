@@ -37,4 +37,9 @@ def approve_bulk(path, suggestions, confirmed):
                 combined[a]=b
             if len(set(combined.values()))!=len(combined): raise ValueError('Conflicting reference identity')
             store.db.executemany('INSERT INTO reviewed_identity VALUES (?,?,?) ON CONFLICT(provider,external_id) DO NOTHING',[('bdl',a,b) for a,b in pairs])
+            edges=[(r['provider_id'],r['reference_id']) for r in suggestions
+                   if {r.get('provider_position'),r.get('position')}=={'DL','LB'}]
+            if edges:
+                store.db.execute('CREATE TABLE IF NOT EXISTS edge_identity(external_id TEXT, reference_id TEXT, PRIMARY KEY(external_id,reference_id))')
+                store.db.executemany('INSERT OR IGNORE INTO edge_identity VALUES (?,?)',edges)
             return {'approved':True,'new':sum(a not in old for a,b in pairs),'reviewed':len(pairs)}

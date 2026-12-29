@@ -127,3 +127,20 @@ class Store:
  def public(self,y):
   if not self.state(y)[2]: return []
   return [{'name':n,**json.loads(p)} for n,p in self.db.execute('SELECT i.name,e.payload FROM entry e JOIN invite i USING(token_hash) WHERE i.season=? ORDER BY i.name',(y,))]
+
+
+# Display-only DL/LB differences in the 2025 postseason audit, keyed by nflverse ID.
+AUDITED_EDGE_IDS = frozenset({'00-0036192', '00-0036335', '00-0039061', '00-0039112'})
+
+
+def edge_ids(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='edge_identity'").fetchone():
+        return AUDITED_EDGE_IDS
+    return AUDITED_EDGE_IDS.union(row[0] for row in db.execute(
+        "SELECT reference_id FROM edge_identity JOIN reviewed_identity USING(reference_id,external_id) WHERE provider='bdl'"))
+
+
+def display_positions(pid, name, pos, edges=AUDITED_EDGE_IDS):
+    if pos in ('DL','LB') and pid in edges:
+        return ['DL','LB']
+    return player_positions(name,pos)

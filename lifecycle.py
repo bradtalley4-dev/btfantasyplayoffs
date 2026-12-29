@@ -20,8 +20,10 @@ class LifecycleStore(ScoringStore):
  def pool(self,y):
   from league import summaries
   self.state(y)
+  from backend import edge_ids, display_positions
+  edges=edge_ids(self.db)
   extra=summaries(self,y)
-  return [dict(dict(id=i,name=n,team=t,pos=p,positions=player_positions(n,p),reference_games=g,reference_ppg=a),**extra.get(i,{})) for i,n,t,p,g,a in self.db.execute('SELECT p.id,p.name,p.team,p.pos,r.games,r.ppg FROM player p LEFT JOIN player_reference r ON p.season=r.season AND p.id=r.id WHERE p.season=?',(y,))]
+  return [dict(dict(id=i,name=n,team=t,pos=p,positions=display_positions(i,n,p,edges),reference_games=g,reference_ppg=a),**extra.get(i,{})) for i,n,t,p,g,a in self.db.execute('SELECT p.id,p.name,p.team,p.pos,r.games,r.ppg FROM player p LEFT JOIN player_reference r ON p.season=r.season AND p.id=r.id WHERE p.season=?',(y,))]
  def archived(self,y): return bool(self.db.execute('SELECT 1 FROM archive WHERE id=?',(y,)).fetchone())
  def record(self,y,*args,**kwargs):
   return super().record(y,*args,**kwargs)

@@ -59,6 +59,8 @@ class ReviewStore:
                 if not row or FORCED not in json.loads(row[0])['QB']:
                     live={k:v for k,v in live.items() if k!=FORCED}
                     postgame={k:v for k,v in postgame.items() if k!=FORCED}
+                else:
+                    live={**live,FORCED:None}
             result=evidence(live,postgame,old,components)
             self.save_snapshot((season,game,player),old,result)
             return self.get(season,game,player)
