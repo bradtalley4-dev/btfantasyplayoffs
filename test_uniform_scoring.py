@@ -110,3 +110,18 @@ def test_edge_labels_do_not_change_primary_position(tmp_path):
         approve_bulk(path,[dict(provider_id='123',reference_id='00-1234567',position='DL',provider_position='LB')],True)
         rows=[p for p in s.pool('2099') if p['id']=='00-1234567']
         assert len(rows)==1 and rows[0]['positions']==['DL','LB'] and rows[0]['pos']=='DL'
+
+
+def test_rules_preview_is_separate_and_staging_only(monkeypatch):
+    import server
+    monkeypatch.setattr(server,'INVITATION',False)
+    monkeypatch.setenv('BT_MODE','staging')
+    legacy=new_season_rules('2025')
+    current=new_season_rules('2026')
+    payload=server.rules_payload(legacy,False,False)
+    assert payload['preview_2026']==current['QB']
+    assert FORCED not in payload['rules']['QB']
+    assert 'preview_2026' not in server.rules_payload(current,False,False)
+    assert 'preview_2026' not in server.rules_payload(legacy,True,False)
+    monkeypatch.setenv('BT_MODE','production')
+    assert 'preview_2026' not in server.rules_payload(legacy,False,False)

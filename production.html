@@ -202,13 +202,22 @@ render=function(){
    <p><strong>Divisional round onward.</strong> For a commissioner-confirmed injury absence, choose a replacement under Submit entry before that game’s scheduled kickoff or receive half the player’s regular-season scoring average. With fewer than four reliable games or incomplete data, the fallback uses the average for that position in the playoff pool. Your original pick returns next round.</p>
    <p>Use the same NFL team and offensive position. Any defender can replace a defender. No duplicate picks. Power and prediction bonuses apply. No credit for elimination, suspensions, healthy scratches, injuries during that game or players already out at entry lock until they return to play.</p></section>`);
   const season=$('year').value;
-  api('/api/rules/'+season).then(({rules,opponent_only})=>{
+  api('/api/rules/'+season).then(({rules,opponent_only,preview_2026})=>{
    if(requestVersion!==version||!$('seasonRules'))return;
    const positions=Object.keys(rules);
    const uniform=positions.every(pos=>Object.keys(rules.QB).every(k=>rules[pos][k]===rules.QB[k]));
    $('recoveryRule').textContent=opponent_only?'Archived season · opponent recoveries only.':
     'Recoveries of either team’s fumble count. Defensive and special teams touchdowns require commissioner verification.';
-   if('def_fumbles_forced' in rules.QB)$('recoveryRule').textContent+=' Forced fumbles are credited after the game when nflverse statistics are available. Live scores are unofficial until finalized. DL/LB players appear in both filters and can be selected only once.';
+   $('recoveryRule').textContent+=' A DL/LB player appears in both position filters and can be selected only once.';
+   const forceNote=points=>'Forced fumbles earn '+points+' base points each after the game, once nflverse statistics are available. Live scores are unofficial until finalized.';
+   if('def_fumbles_forced' in rules.QB)$('recoveryRule').textContent+=' '+forceNote(rules.QB.def_fumbles_forced);
+   if(preview_2026){
+    $('seasonRules').insertAdjacentHTML('beforebegin',
+     '<section class="panel"><h3>2026 NFL season scoring preview</h3><p>'+esc(forceNote(preview_2026.def_fumbles_forced))+
+     '</p><p>All positions use the same scoring. This preview does not change season '+esc(season)+' scores.</p>'+
+     '<details><summary>View all 2026 scoring values</summary>'+table(['Statistic','Points'],Object.entries(preview_2026).map(([k,v])=>[esc(statLabel(k)),esc(v)]))+
+     '</details></section><h3>Season '+esc(season)+' scoring in use</h3>');
+   }
    if(uniform)$('recoveryRule').textContent+=' All positions score equally. Travis Hunter may fill a WR or DB slot once per entry when eligible.';
    $('seasonRules').innerHTML=uniform?table(['Statistic','Points'],Object.entries(rules.QB).map(([k,v])=>[esc(statLabel(k,opponent_only)),esc(v)])):table(['Statistic',...positions.map(esc)],Object.keys(rules.QB).map(k=>
     [esc(statLabel(k,opponent_only)),...positions.map(pos=>esc(rules[pos][k]))]));

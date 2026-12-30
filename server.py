@@ -58,6 +58,15 @@ def seed():
  for y,pool in POOLS.items():
   if not s.db.execute('SELECT 1 FROM season WHERE id=?',(y,)).fetchone(): s.create(y,time.time()+86400*7,sorted({p['team'] for p in pool}),pool)
  s.db.close()
+def rules_payload(rules, archived, opponent_only):
+    from scoring import FORCED, new_season_rules
+    payload = dict(rules=rules, opponent_only=opponent_only)
+    if (os.getenv('BT_MODE','staging') == 'staging' and not INVITATION
+            and not archived and FORCED not in rules['QB']):
+        payload['preview_2026'] = new_season_rules('2026')['QB']
+    return payload
+
+
 def display_pool(draft):
     from backend import edge_ids, display_positions
     with closing(sqlite3.connect(DB)) as db:
@@ -552,7 +561,7 @@ class Handler(BaseHTTPRequestHandler):
     y=m[1]
     archive=s.db.execute('SELECT snapshot FROM archive WHERE id=?',(y,)).fetchone()
     saved=json.loads(archive[0]) if archive else {}
-    self.reply(200,dict(rules=saved.get('rules') or s.rules(y),opponent_only=bool(archive and saved.get('recovery_scope')!='all')))
+    self.reply(200,rules_payload(saved.get('rules') or s.rules(y),bool(archive),bool(archive and saved.get('recovery_scope')!='all')))
    elif (m:=re.fullmatch(r"/api/dashboard/(\d{4})",self.path)) and not post:
     from insurance import notices
     result=s.dashboard(m[1])
