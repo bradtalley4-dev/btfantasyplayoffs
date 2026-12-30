@@ -193,33 +193,41 @@ if(inviteToken&&location.protocol.startsWith('http'))api('/api/me').then(d=>{off
 
 // Official data is never replaced with demonstration entries on HTTP.
 function competitionRules(){
- return `<h2>SELECTION RULES</h2>
+ return `<h2>Selection Rules</h2>
  <section class="panel">
  <p><strong>4 Power Players</strong> — Choose one offensive player and one defensive player from each conference. Your Power Players earn an extra 25% each week (1.25× their scores).</p>
  <p><strong>28 Standard Players</strong> — Choose one offensive player and one defensive player from each playoff team in addition to your Power Players. Your offense must include 3 QBs, 4 RBs, 5 WRs and 2 TEs. There are no positional restrictions for defensive players.</p>
  <p>Each player can appear only once on your roster. DL/LB players appear in both position filters.</p>
  <p><strong>Super Bowl Team Picks</strong> — Choose one AFC team and one NFC team. If a team you pick reaches the Super Bowl, the players you selected from that team earn a 25% bonus on their Super Bowl scores. This bonus counts only toward your cumulative total. It does not affect the weekly Super Bowl competition.</p>
  </section>
- <h2>SCORING RULES</h2>
+ <h2>Scoring Rules</h2>
  <section class="panel">
- <p><strong>Live Scoring</strong> — I’m using BALLDONTLIE for live scoring. It’s performed well in testing, with one important gap in forced fumbles. Live scores are unofficial until finalized.</p>
- <p><strong>Final Scoring</strong> — After each game, I’ll use nflverse to verify and finalize scoring. The system flags discrepancies between providers for me to review. I’ll check other sources, including ESPN, NFL.com and CBS Sports, and make adjustments as needed.</p>
- <p id="recoveryRule"><strong>Fumble Recoveries</strong> — Any player who recovers a fumble earns points, even if they recover their own fumble or a teammate’s. Many leagues count only recoveries of lost fumbles. We count both teams’ recoveries to keep scoring consistent across reporting sources.</p>
- <p id="forcedRule" hidden><strong>Forced Fumbles</strong> — Our live provider didn’t reliably report forced fumbles in testing. We’ll credit them after each game when nflverse updates its stats. I’ll also monitor forced fumbles and make manual corrections as needed.</p>
+ <p><strong>Live Scoring</strong> - I am using <strong>BALLDONTLIE</strong> as our live scoring provider. It has passed many tests and has proven reliable, aside from one category (see Forced Fumbles below).</p>
+ <p><strong>Final Scoring</strong> - At the completion of each game, I am using <strong>nflverse</strong> as our provider to verify and finalize scoring. If there are any discrepancies between the two providers, they will be flagged for me and I will be able to review them. I will check other statistics sites (ESPN, NFL.COM, CBS SPORTS, etc.) to determine the accurate scoring and make adjustments, as needed.</p>
+ <p id="recoveryRule"><strong>Fumble Recoveries</strong> - Fumble recoveries count for any player recovering a fumble. So, if a player fumbles and he, or someone from his own team, recovers it, points will be awarded. Typically, this only counts for lost fumbles. But, due to some score reporting issues, it is easier to just count them even if fumbles are not lost.</p>
+ <p id="forcedRule" hidden><strong>Forced Fumbles</strong> - Our live scoring provider did not reliably report forced fumbles, thus the points for forced fumbles won't be awarded while the game is still active. After the game, when our post-game statistics provider updates scoring, forced fumbles should be awarded. As a backup, I will also be monitoring forced fumbles and will be able to manually adjust scoring after games finish, as needed.</p>
  </section>
  <div id="seasonRules">Loading season scoring…</div>
- <h2>INJURY INSURANCE</h2>
+ <h2>Injury Insurance</h2>
  <section class="panel">
  <p><strong>Wild Card</strong> — If your pick is officially ruled OUT, including a late scratch, send me your original and replacement picks using the Injury Insurance form under <strong>Submit entry</strong>, by text, by email or by phone.</p>
  <p>Both the official OUT announcement and your documented request must come <strong>before scheduled kickoff</strong>. I’ll honor eligible requests even if I can’t approve them until after the game starts. An approved Wild Card swap lasts for the rest of the playoffs.</p>
- <h3>POST WILD CARD ROUNDS</h3>
+ <h3>Post Wild Card Rounds</h3>
  <p>If your player is ruled OUT due to injury before kickoff in the Divisional Round, Conference Championship Round or Super Bowl, you have two options once I confirm the absence.</p>
- <p><strong>Option A — Keep your player.</strong> You’ll receive half of that player’s regular-season scoring average for the game they miss. If you don’t submit a replacement before scheduled kickoff, you’ll automatically receive Option A.</p>
+ <p><strong>Option A — Keep Your Player.</strong> You’ll receive half of that player’s regular-season scoring average for the game they miss. If you don’t submit a replacement before scheduled kickoff, you’ll automatically receive Option A.</p>
  <p>We use your player’s recorded average, even if they played fewer than four games. Only if they have no recorded average do we use half the average for their position in the playoff pool.</p>
- <p><strong>Option B — Choose a replacement.</strong> Use the form under <strong>Submit entry</strong> before scheduled kickoff. Your replacement plays for one round. Your original pick returns next round.</p>
+ <p><strong>Option B — Choose a Replacement.</strong> Use the form under <strong>Submit entry</strong> before scheduled kickoff. Your replacement plays for one round. Your original pick returns next round.</p>
  <p>For any swap, choose an offensive player at the same position on the same team, or any defensive player on the same team. No duplicate picks.</p>
  <p>These options apply only to eligible players ruled OUT before the game. If your player gets hurt during a game, there’s no replacement or insurance credit for that game.</p>
  </section>`;
+}
+function scoringLabel(key,opponentOnly){
+ return statLabel(key,opponentOnly).replace(/\b[a-z]+\b/gi,(word,index)=>{
+  if(index && /^(and|or|for|of|the|a|an|in|on|to)$/i.test(word))return word.toLowerCase();
+  if(word==='qb')return 'QB';
+  if(word==='tds')return 'TDs';
+  return word[0].toUpperCase()+word.slice(1);
+ });
 }
 function scoringTable(rules,opponentOnly,preview){
  const weights=preview||rules.QB;
@@ -231,7 +239,7 @@ function scoringTable(rules,opponentOnly,preview){
    groups.get(points).push(pos);
   }
   const points=groups.size<=1?value:[...groups].map(([n,positions])=>positions.join('/')+' '+n).join(' · ');
-  return [esc(statLabel(key,opponentOnly)),esc(points)];
+  return [esc(scoringLabel(key,opponentOnly)),esc(points)];
  });
  return table(['Statistic','Points'],rows);
 }
@@ -247,8 +255,8 @@ render=function(){
    $('forcedRule').hidden=!('def_fumbles_forced' in (preview_2026||rules.QB));
    const saved=scoringTable(rules,opponent_only);
    $('seasonRules').innerHTML=preview_2026?
-    '<h3>2026 NFL season scoring preview</h3>'+scoringTable(rules,false,preview_2026)+
-    '<details><summary>Saved season '+esc(season)+' scoring</summary>'+saved+'</details>':saved;
+    '<h3>2026 NFL Season Scoring Preview</h3>'+scoringTable(rules,false,preview_2026)+
+    '<details><summary>Saved Season '+esc(season)+' Scoring</summary>'+saved+'</details>':saved;
   }).catch(()=>{if(requestVersion===version&&$('seasonRules'))$('seasonRules').textContent='Season scoring unavailable.'});
  }
  return;}
