@@ -4,10 +4,10 @@ Open **Commissioner → Competition → Injury Insurance**. The controls require
 
 ## Wild Card weekend
 
-1. Tell participants to open their private link and go to **Submit entry → Injury Insurance**. A submitted entry qualifies even while other participants are still building theirs. They select the game, current pick and replacement and send a request. A revised website request before kickoff replaces the previous one. They can also text or call with both names.
+1. Tell participants to open their private link and go to **Submit entry → Injury Insurance**. A submitted entry qualifies even while other participants are still building theirs. They select the game, current pick and replacement and send a request. A revised website request before kickoff replaces the previous one. They can also text, email or call with both names.
 2. Verify that the original player was officially ruled OUT before scheduled kickoff. An official late scratch qualifies even after the inactive list is released. Verify the replacement was active. A questionable designation alone is insufficient. The commissioner certifies these facts. The site does not verify the official inactive list.
-3. Choose the game. Website requests appear under **Pending requests**. Check the exact players and request time and approve or decline. If the request came by phone or text, choose the participant, find their original selection and record the requested replacement, source and actual receipt time. Keep the original message or call record.
-4. The server closes website requests at scheduled kickoff and requires an earlier receipt time for calls and texts. You may process timely requests after kickoff. For a 1 PM kickoff, an official OUT announcement at 12:55 PM and a request at 12:59 PM qualify for later approval. A request at 1 PM is too late. Resolve the queue before beginning later rounds. A conflicting later insurance approval blocks a retroactive swap.
+3. Choose the game. Website requests appear under **Pending requests**. Check the exact players and request time and approve or decline. If the request came by phone, email or text, choose the participant, find their original selection and record the requested replacement, source and actual receipt time. Keep the original message or call record.
+4. The server closes website requests at scheduled kickoff and requires an earlier receipt time for calls, emails and texts. You may process timely requests after kickoff. For a 1 PM kickoff, an official OUT announcement at 12:55 PM and a request at 12:59 PM qualify for later approval. A request at 1 PM is too late. Resolve the queue before beginning later rounds. A conflicting later insurance approval blocks a retroactive swap.
 5. The approved replacement becomes the permanent pick in that slot. The system rescores from existing stats, preserves predictions and logs the decision. Participants can refresh their decisions to see the change. No automatic credit applies in this round.
 
 ## Divisional round through Super Bowl
@@ -18,7 +18,7 @@ Approve once per injured player per game before kickoff. Affected participants s
 
 Offense must stay on the same NFL team and at the same position. Any defender on that NFL team can replace another defender. Players already on the roster or used in another replacement cannot be selected twice.
 
-The base credit is half the regular-season average, rounded to hundredths and floored at zero. With fewer than four games or incomplete data, the fallback uses the mean of reliable averages at that position in the playoff player pool. If no reliable average exists, refresh research data before trying again. The base amount freezes on approval. Power slots multiply points by 1.25 and correct Super Bowl predictions earn the normal bonus. Individual NFL stats remain unchanged.
+The base credit is half the regular-season average, rounded to hundredths and floored at zero. Use the player’s own recorded average even for a short season or partial data. Only when no player average exists, use the mean of complete averages from players at that position in the playoff pool with at least four recorded games. If no reliable average exists, refresh research data before trying again. The base amount freezes on approval. Power slots multiply points by 1.25 and correct Super Bowl predictions earn the normal bonus. Individual NFL stats remain unchanged.
 
 ## Rehearsal
 

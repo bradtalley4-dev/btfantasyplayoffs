@@ -53,7 +53,7 @@ class InsuranceTest(unittest.TestCase):
 
     def test_manual_and_deadlines(self):
         with patch('insurance.time.time',return_value=self.at+7200):
-            for source in ['text','call']:
+            for source in ['text','email','call']:
                 with self.assertRaises(ValueError):
                     self.act('approve',True,source=source,verified_request=True,received=self.at)
             self.act('approve',True,source='call',verified_request=True,received=self.at-1,announced=self.at-2,
@@ -95,6 +95,18 @@ class InsuranceTest(unittest.TestCase):
         token=participant_admin.recover(self.s,YEAR,'Joseph')
         self.assertIn('requested',str(handle(self.s,dict(season=YEAR),token=token)))
         with self.assertRaises(PermissionError): handle(self.s,dict(season=YEAR),token=self.jo)
+
+    def test_email_after_kickoff(self):
+        with patch('insurance.time.time',return_value=self.at+300):
+            self.act('approve',True,source='email',verified_request=True,received=self.at-1)
+        self.assertEqual(self.s.receipt(self.jo)['picks']['BUF-D'],'BUFDB')
+        self.assertIn('email received',self.s.db.execute('SELECT event FROM audit ORDER BY rowid DESC LIMIT 1').fetchone()[0])
+
+    def test_own_average_for_short_season(self):
+        pool={p['id']:p for p in self.s.pool(YEAR)}
+        for games,avg,partial,expected in [(1,7,False,'3.50'),(3,0,False,'0.00'),(5,13.51,True,'6.76')]:
+            player=dict(pool['backup'],reference_games=games,reference_ppg=avg,partial=partial)
+            self.assertEqual(base_credit(pool,player)[0],expected)
 
     def test_credit_fallback(self):
         pool={p['id']:p for p in self.s.pool(YEAR)}

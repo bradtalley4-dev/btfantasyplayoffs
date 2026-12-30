@@ -585,13 +585,13 @@ async function insurancePanel(root,season,admin,session=null){
     if(admin&&wc)section.insertAdjacentHTML('beforeend','<p>Process timely requests even after kickoff. Verify the official OUT announcement and original receipt time. No changes based on performance.</p>');
     section.insertAdjacentHTML('beforeend','<p>'+(wc?
      'Wild Card swaps are permanent. Late scratches qualify. Your pick must be officially ruled OUT and your request received before scheduled kickoff. Commissioner approval is required. No automatic credit.' :
-     'For an approved injury, choose a teammate by kickoff or receive half the regular-season average. This applies for one round. Power and prediction bonuses still apply.')+'</p><p>Same team and offensive position, or any defender on that team. No duplicate picks.</p>');
+     'For an approved injury, choose a teammate by kickoff or receive half your player’s regular-season average. If unavailable, the position average applies. This applies for one round. Power and prediction bonuses still apply.')+'</p><p>Same team and offensive position, or any defender on that team. No duplicate picks.</p>');
     for(const h of g.history)section.insertAdjacentHTML('beforeend','<p class="'+(h.state==='approved'?'request-approved':'')+'">'+esc(h.name+' · '+h.state+' · '+label(h.player)+' → '+label(h.target)+' · '+when(h.at))+'</p>');
     if(!wc&&!data.closed){section.insertAdjacentHTML('beforeend','<p>Close entries before approving injuries.</p>');return;}
     if(!data.writable||!g.kickoff)return;
     if(admin&&wc){
      const people=[...new Set(g.affected.flatMap(a=>a.entries.map(e=>e.name)))].sort();
-     section.insertAdjacentHTML('beforeend','<label>Participant <select class="person"><option value="">Pending requests</option>'+people.map(n=>option(n,n)).join('')+'</select></label><p>For a phone or text request, select the participant above.</p>');
+     section.insertAdjacentHTML('beforeend','<label>Participant <select class="person"><option value="">Pending requests</option>'+people.map(n=>option(n,n)).join('')+'</select></label><p>For a phone, email or text request, select the participant above.</p>');
     }
     const cards=document.createElement('div');
     section.append(cards);
@@ -644,7 +644,7 @@ async function insurancePanel(root,season,admin,session=null){
          box.insertAdjacentHTML('beforeend','<button class="decline">Decline request</button>');
          box.querySelector('.decline').onclick=()=>submit({...payload,target:c.target,source:'website',action:'decline'},'Decline this request?');
         }else{
-         box.insertAdjacentHTML('beforeend','<label>Source <select class="source"><option value="text">Text</option><option value="call">Phone call</option></select></label><label>Received <input class="received" type="datetime-local" step="1"></label><label><input type="checkbox" class="verified"> I verified this exact request arrived before kickoff</label>');
+         box.insertAdjacentHTML('beforeend','<label>Source <select class="source"><option value="text">Text</option><option value="email">Email</option><option value="call">Phone call</option></select></label><label>Received <input class="received" type="datetime-local" step="1"></label><label><input type="checkbox" class="verified"> I verified this exact request arrived before kickoff</label>');
         }
         box.insertAdjacentHTML('beforeend','<label>Official OUT announcement <input type="datetime-local" class="announced"></label><p>Both the OUT announcement and the request must precede scheduled kickoff · '+esc(when(g.kickoff))+'</p><label><input type="checkbox" class="inactive"> Original pick was officially inactive or ruled OUT as a late scratch</label><label><input type="checkbox" class="active"> Replacement was active for this game</label>');
        }

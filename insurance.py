@@ -27,8 +27,9 @@ def base_credit(pool, p):
     def reliable(row):
         return ((row.get('reference_games') or 0) >= 4 and row.get('reference_ppg') is not None
                 and math.isfinite(row['reference_ppg']) and not row.get('partial'))
-    if reliable(p):
-        avg, basis = p['reference_ppg'], 'regular-season average'
+    avg = p.get('reference_ppg')
+    if avg is not None and math.isfinite(avg):
+        basis = 'regular-season average (partial data)' if p.get('partial') else 'regular-season average'
     else:
         peers = [x['reference_ppg'] for x in pool.values() if x['pos']==p['pos'] and reliable(x)]
         require(peers, 'No reliable position average. Import regular-season statistics first.')
@@ -181,7 +182,7 @@ def handle(store, data, *, admin=False, token=''):
                     if admin:
                         require(action in ('approve','decline'),'Commissioner approval required')
                         source=data.get('source')
-                        require(source in ('website','text','call'),'Specify request source')
+                        require(source in ('website','text','email','call'),'Specify request source')
                         if prev.get('state')=='requested':
                             require(source=='website','Process the existing request first')
                         if source=='website' or action=='decline':
