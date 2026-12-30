@@ -15,7 +15,9 @@ from integrity import review
 from scoring import BASE, ROUNDS
 POS={**{p:p for p in OFF},**{p:'DL' for p in ('DE','DT','NT','DL')},**{p:'LB' for p in ('LB','OLB','MLB','ILB')},**{p:'DB' for p in ('CB','FS','SS','S','SAF','DB')}}
 
-def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, exercise_hybrid=False, commissioner=False):
+def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, exercise_hybrid=False, commissioner=False, injuries=False):
+    if injuries and not commissioner: raise ValueError("Practice mode required")
+    from playoff_practice import prepare, arrange, verify
     y=str(year)
     with tempfile.TemporaryDirectory() as tmp:
         sp,pp=Path(tmp)/'schedule.csv',Path(tmp)/'stats.csv'
@@ -39,6 +41,8 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, e
                 raise ValueError('Expected 2025 practice replay')
             store_type=PracticeStore
             finalists={conf(canonical(r['team'])):canonical(r['team']) for r in rows if r['week']=='22'}
+        plan=prepare(players,rows,pp) if injuries else None
+        tokens=[]
         s=store_type(str(Path(tmp)/'replay.db') if exercise_refresh or exercise_hybrid else ':memory:')
         try:
             s.new_season(y,time.time()+3600,teams,players); entries=[]
@@ -50,10 +54,16 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, e
                     for side,group in [('O',OFF),('D',DEF)]: picks[c+'-'+side]=rng.choice([p['id'] for p in players if conf(p['team'])==c and p['pos'] in group and p['id'] not in picks.values()])
                 pred={c:rng.choice([t for t in teams if conf(t)==c]) for c in ('AFC','NFC')}
                 if commissioner and i==0: pred=finalists.copy()
-                name=f'Replay {i+1:02}'; s.submit(s.invite(y,name),picks,pred); entries.append((name,picks,pred))
+                if plan: arrange(plan,i,picks,players)
+                name=f'Replay {i+1:02}'
+                tokens.append(s.invite(y,name))
+                s.submit(tokens[-1],picks,pred)
+                entries.append((name,picks,pred))
             if commissioner:
                 from commissioner_rehearsal import stages
-                snapshots=stages(s,y,sp,rows,Path(tmp))
+                snapshots=stages(s,y,sp,rows,Path(tmp),plan,tokens)
+                if plan:
+                    entries[2][1][plan['wc']['team']+'-D']=plan['swap']['id']
             else:
                 s.close(y); s.reveal(y)
             refresh_check=None; hybrid_check=None
@@ -88,10 +98,16 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, e
                 if recovered is None: raise ValueError('Missing recovery data')
                 idx=int(r['week'])-19; base=sum(D(str(recovered) if k==RECOVERY else r[k])*D(str(v)) for k,v in rules[info['pos']].items())
                 for n,picks,pred in entries:
-                    slot=next((k for k,v in picks.items() if v==p),None)
+                    effective=picks
+                    if plan and idx==1 and n in ('Replay 01','Replay 02'):
+                        effective=dict(picks)
+                        effective[plan['div']['team']+'-D']=None if n=='Replay 01' else plan['sub']['id']
+                    slot=next((k for k,v in effective.items() if v==p),None)
                     if slot is None: continue
                     points=base*(D('1.25') if slot[:3] in ('AFC','NFC') else 1); expected[n][idx]+=points
                     if idx==3 and pred[conf(info['team'])]==info['team']: expected[n][4]+=points*D('.25')
+            if plan:
+                expected['Replay 01'][1]+=plan['credit']
             for x in first:
                 e=expected[x['name']]
                 if [D(str(x['rounds'][r])) for r in ROUNDS]+[D(str(x['bonus'])),D(str(x['total']))]!=e+[sum(e)]: raise ValueError('Reference score mismatch')
@@ -101,6 +117,12 @@ def replay(schedule_provider, stats_provider, year, *, exercise_refresh=False, e
                 if snapshots[-1]['standings']!=first: raise ValueError('Round publication mismatch')
                 s.archive_season(y,True)
                 from coverage_review import coverage
-                return dict(stages=snapshots,coverage=coverage(s,y),players=len(players))
+                verify(snapshots,expected,ROUNDS)
+                result=dict(stages=snapshots,coverage=coverage(s,y),players=len(players))
+                if plan:
+                    result['practice']=dict(scratch=plan['wc']['name'],swap=plan['swap']['name'],
+                        original=plan['div']['name'],sub=plan['sub']['name'],
+                        average=plan['div']['reference_ppg'],credit=str(plan['credit']))
+                return result
             return dict(year=year,matched_games=13,entries=len(entries),eligible_players=len(players),excluded_conflicting_players=len(conflicts),import_report=report,repeat_import_unchanged=True,reference_scores_match=True,bracket_check=check,standings=first,official_database_changed=False,provider_accuracy_verified=False,active_refresh_check=refresh_check,hybrid_check=hybrid_check if exercise_hybrid else None)
         finally: s.db.close()

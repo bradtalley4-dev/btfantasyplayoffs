@@ -443,13 +443,13 @@ function postgamePractice(){
 
 function commissionerPractice(){
  const box=document.createElement('section');
- box.innerHTML='<h3>Commissioner rehearsal</h3><p>Walk through the 2025 playoffs with 2026 scoring and 12 generated entries. This simulation uses recorded postseason players and runs entirely outside your competition. Leaving this page resets the walkthrough.</p><button type="button">Start commissioner rehearsal</button><div aria-live="polite"></div>';
- const start=box.querySelector('button'), view=box.lastElementChild;
- start.onclick=async()=>{
-  start.disabled=true;
+ box.innerHTML='<h3>Commissioner rehearsal</h3><p>Walk through the 2025 playoffs with 2026 scoring and 12 generated entries. This simulation uses recorded postseason players and runs entirely outside your competition. Leaving this page resets the walkthrough.</p><button type="button">Start commissioner rehearsal</button><p>The full rehearsal adds fictional injury absences to the historical games. Both walkthroughs simulate commissioner approval of defensive and special teams touchdowns.</p><button type="button">Start Full Playoff Rehearsal</button><div aria-live="polite"></div>';
+ const [start,full]=box.querySelectorAll('button'), view=box.lastElementChild;
+ const launch=async injuries=>{
+  start.disabled=full.disabled=true;
   view.textContent='Checking 13 game results and recalculating scores…';
   try{
-   const report=await api('/api/admin/commissioner-rehearsal',{},adminKey);
+   const report=await api('/api/admin/commissioner-rehearsal',{injuries},adminKey);
    const actions=['Close practice entries','Reveal practice rosters','Publish Wild Card','Publish Divisional','Publish Conference Championships','Publish Super Bowl','Declare practice winner'];
    const labels=['Entries open','Entries closed · Rosters private','Rosters revealed','Wild Card','Divisional','Conference Championships','Super Bowl','Final standings'];
    const keys=['WC','DIV','CONF','SB'];
@@ -469,7 +469,20 @@ function commissionerPractice(){
      const played=keys.slice(0,step-2);
      const current=state.games.filter(g=>g.round===played.at(-1));
      if(current.length)h+='<p>'+current.map(g=>esc(g.away)+' '+g.away_score+' – '+esc(g.home)+' '+g.home_score).join(' · ')+'</p>';
-     if(step>=6)h+='<p>Correct predictions add 25% of that team’s Super Bowl player points, including Power Player boosts. Replay 01 picked both finalists.</p>';
+     const drill=report.practice;
+     if(drill && step===3)h+='<p><strong>Practice late scratch</strong> · Replay 03 replaced '+esc(drill.scratch)+' with '+esc(drill.swap)+' for the rest of the playoffs.</p>';
+     if(drill && step===4)h+='<p><strong>Practice injury</strong> · '+esc(drill.original)+' is out. Replay 01 received '+fmt(drill.credit)+' points automatically, half of his '+fmt(drill.average)+' regular-season average. Replay 02 chose '+esc(drill.sub)+' for this game.</p>';
+     if(drill && step===5)h+='<p>'+esc(drill.original)+' returns to both rosters this round.</p>';
+     if(played.length){
+      h+=table(['Round','Weekly Winner(s)','Points'],played.map((key,i)=>{
+       const leaders=state.standings.filter(x=>x.round_ranks[key]===1);
+       return [labels[i+3],leaders.map(x=>esc(x.name)).join(', '),fmt(leaders[0].rounds[key])];
+      }));
+      const leaders=state.standings.filter(x=>x.rank===1);
+      h+='<p><strong>Overall Lead</strong> · '+leaders.map(x=>esc(x.name)).join(', ')+' · '+fmt(leaders[0].total)+' points</p>';
+      h+='<p><strong>Eliminated Teams</strong> · '+state.eliminated.map(esc).join(', ')+'</p>';
+     }
+     if(step>=6)h+='<p>Correct predictions add 25% of that team’s Super Bowl player points, including Power Player boosts. This bonus only affects overall standings. Replay 01 picked both finalists.</p>';
      h+=standingsBoard(state.entries,null,true,playoffPicks(state.games,[]),false,played.length);
      if(played.length)h+=coverageGroups(report.coverage,played);
      h+='<label>Inspect roster <select>'+state.entries.map((e,i)=>'<option value="'+i+'">'+esc(e.name)+'</option>').join('')+'</select></label><div data-roster></div>';
@@ -506,15 +519,17 @@ function commissionerPractice(){
       const missing=new Set(report.coverage.games.flatMap(g=>g.missing.map(p=>g.round+'|'+p.id)));
       view.querySelector('[data-roster]').innerHTML=table(['Player','Team','Pos','Role',...keys,'Bonus'],players.map(p=>[
        esc(p.name),esc(p.team),esc(p.pos),p.kind==='power'?'Power ×1.25':'Standard',
-       ...p.scores.map((v,i)=>i>=step-2?'—':i===0&&bye(p.team)?'BYE':missing.has(keys[i]+'|'+p.id)?'Missing':fmt(v)),step>=6?fmt(p.bonus):'—']));
+       ...p.scores.map((v,i)=>i>=step-2?'—':p.insurance?.[keys[i]]?esc(p.insurance[keys[i]].label)+' · '+fmt(v):i===0&&bye(p.team)?'BYE':missing.has(keys[i]+'|'+p.id)?'Missing':fmt(v)),step>=6?fmt(p.bonus):'—']));
      };
      select.onchange();
     }
    }
    show();
-   start.hidden=true;
-  }catch(e){view.textContent=e.message;start.disabled=false}
+   start.hidden=full.hidden=true;
+  }catch(e){view.textContent=e.message;start.disabled=full.disabled=false}
  };
+ start.onclick=()=>launch(false);
+ full.onclick=()=>launch(true);
  return box;
 }
 

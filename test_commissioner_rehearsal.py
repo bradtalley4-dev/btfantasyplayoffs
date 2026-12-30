@@ -19,6 +19,7 @@ def test_walkthrough(tmp_path):
             for team, opponent in [(away,home),(home,away)]:
                 for i,pos in enumerate(['QB','RB','WR','TE','DB','DL']):
                     values = dict.fromkeys(BASE,0)
+                    if week == 19 and pos == "WR": values["special_teams_tds"] = 1
                     values.update(receptions=1,def_sacks=1,def_fumbles_forced=1,
                                   fumble_recovery_own=1)
                     stats.append(dict(**row, **values, team=team, opponent_team=opponent,
@@ -37,6 +38,17 @@ def test_walkthrough(tmp_path):
     assert len(alex['players'])==32
     assert alex['bonus']==alex['rounds']['SB']/4>0
     assert {p['scores'][3] for p in alex['players'] if p['kind']=='standard'}=={0,23}
+    regular=[dict(r,season_type='REG',week=18,game_id='2025_18_'+r['team']) for r in stats if r['week']==20]
+    write_rows(pp,stats+regular)
+    dress=replay(FileProvider(sp),FileProvider(pp),2025,commissioner=True,injuries=True)
+    assert dress['practice']['credit']=='11.50'
+    assert [len(t['eliminated']) for t in dress['stages']]==[0,6,10,12,13]
+    final=dress['stages'][-1]['entries']
+    def pick(name,player):
+        return next(p for e in final if e['name']==name for p in e['players'] if p['name']==player)
+    assert pick('Replay 01',dress['practice']['original'])['scores'][1:3]==[11.5,23]
+    assert pick('Replay 02',dress['practice']['original'])['scores'][1:3]==[23,23]
+    assert pick('Replay 03',dress['practice']['swap'])['scores'][:2]==[23,23]
     stats[0][FORCED]=''
     write_rows(pp,stats)
     with pytest.raises(ValueError,match='reconciliation'):
