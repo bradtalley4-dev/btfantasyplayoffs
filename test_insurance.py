@@ -31,17 +31,18 @@ class InsuranceTest(unittest.TestCase):
     def act(self,action,admin=False,**kw):
         d=dict(season=YEAR,game=self.r,action=action,kickoff=self.at,confirmed=True,
                name='Jo',player='BUFDL',target='BUFDB',active=True,inactive=True,
-               announced=self.at-5400,source='website',injury_out=True,eligible_at_lock=True)
+               announced=self.at-600,source='website',injury_out=True,eligible_at_lock=True)
         return handle(self.s,{**d,**kw},admin=admin,token=self.jo)
 
     def test_exact_request_and_late_processing(self):
-        self.act('request',name='Lee')
+        with patch('insurance.time.time',return_value=self.at-1):
+            self.act('request',name='Lee')
         stamp=self.s.db.execute('SELECT at FROM swap').fetchone()[0]
         self.assertNotIn('requested',str(handle(self.s,dict(season=YEAR),token=self.lee)))
         self.assertEqual(self.s.receipt(self.jo)['picks']['BUF-D'],'BUFDL')
         with patch('insurance.time.time',return_value=self.at):
             with self.assertRaises(ValueError): self.act('request',previous=stamp)
-            for wrong in [dict(target='BUFLB'),dict(announced=self.at-5399),dict(inactive=False),dict(active=False)]:
+            for wrong in [dict(target='BUFLB'),dict(announced=self.at),dict(announced=self.at+1),dict(inactive=False),dict(active=False)]:
                 with self.assertRaises(ValueError): self.act('approve',True,previous=stamp,**wrong)
             self.act('approve',True,previous=stamp)
         self.assertEqual(self.s.receipt(self.jo)['picks']['BUF-D'],'BUFDB')
@@ -55,7 +56,7 @@ class InsuranceTest(unittest.TestCase):
             for source in ['text','call']:
                 with self.assertRaises(ValueError):
                     self.act('approve',True,source=source,verified_request=True,received=self.at)
-            self.act('approve',True,source='call',verified_request=True,received=self.at-1,
+            self.act('approve',True,source='call',verified_request=True,received=self.at-1,announced=self.at-2,
                      player='BUFQB',target='backup')
         self.assertEqual(self.s.receipt(self.jo)['picks']['BUF-O'],'backup')
         self.assertIn('call received',self.s.db.execute("SELECT event FROM audit ORDER BY rowid DESC LIMIT 1").fetchone()[0])

@@ -582,9 +582,9 @@ async function insurancePanel(root,season,admin,session=null){
       submit({action:'kickoff',kickoff},'Confirm scheduled kickoff '+when(kickoff)+'?');
      };
     }
-    if(admin&&wc)section.insertAdjacentHTML('beforeend','<p>Process timely requests even after kickoff. Confirm the official inactive list and original receipt time. No changes based on performance.</p>');
+    if(admin&&wc)section.insertAdjacentHTML('beforeend','<p>Process timely requests even after kickoff. Verify the official OUT announcement and original receipt time. No changes based on performance.</p>');
     section.insertAdjacentHTML('beforeend','<p>'+(wc?
-     'Wild Card swaps are permanent. Only officially inactive picks announced OUT at least 90 minutes before kickoff qualify. Send your choice before kickoff. Commissioner approval is required. No automatic credit.' :
+     'Wild Card swaps are permanent. Late scratches qualify. Your pick must be officially ruled OUT and your request received before scheduled kickoff. Commissioner approval is required. No automatic credit.' :
      'For an approved injury, choose a teammate by kickoff or receive half the regular-season average. This applies for one round. Power and prediction bonuses still apply.')+'</p><p>Same team and offensive position, or any defender on that team. No duplicate picks.</p>');
     for(const h of g.history)section.insertAdjacentHTML('beforeend','<p class="'+(h.state==='approved'?'request-approved':'')+'">'+esc(h.name+' · '+h.state+' · '+label(h.player)+' → '+label(h.target)+' · '+when(h.at))+'</p>');
     if(!wc&&!data.closed){section.insertAdjacentHTML('beforeend','<p>Close entries before approving injuries.</p>');return;}
@@ -646,7 +646,7 @@ async function insurancePanel(root,season,admin,session=null){
         }else{
          box.insertAdjacentHTML('beforeend','<label>Source <select class="source"><option value="text">Text</option><option value="call">Phone call</option></select></label><label>Received <input class="received" type="datetime-local" step="1"></label><label><input type="checkbox" class="verified"> I verified this exact request arrived before kickoff</label>');
         }
-        box.insertAdjacentHTML('beforeend','<label>Official OUT announcement <input type="datetime-local" class="announced"></label><p>Latest qualifying time · '+esc(when(g.kickoff-5400))+'</p><label><input type="checkbox" class="inactive"> Original pick was on the official inactive list</label><label><input type="checkbox" class="active"> Replacement was active for this game</label>');
+        box.insertAdjacentHTML('beforeend','<label>Official OUT announcement <input type="datetime-local" class="announced"></label><p>Both the OUT announcement and the request must precede scheduled kickoff · '+esc(when(g.kickoff))+'</p><label><input type="checkbox" class="inactive"> Original pick was officially inactive or ruled OUT as a late scratch</label><label><input type="checkbox" class="active"> Replacement was active for this game</label>');
        }
        box.insertAdjacentHTML('beforeend','<button class="save">'+(admin?'Approve permanent swap':wc?'Send swap request':'Save round choice')+'</button>');
        box.querySelector('.save').onclick=()=>{
@@ -707,7 +707,7 @@ loadAdmin=async function(){
    const guide=document.createElement('div');
    guide.innerHTML=`<ol>
     <li>Open Jo. Under WC request BUF DL → BUF DB before kickoff (30 minutes). Return here and refresh decisions.</li>
-    <li>Approve the pending request. For this practice game use an OUT announcement two hours before kickoff and confirm both active-list checks.</li>
+    <li>Approve the pending request. For this practice game use an OUT announcement ten minutes before kickoff and confirm both player eligibility checks.</li>
     <li>Select Lee under WC and record a text or call for BUF QB → Backup QB. Use the actual practice request time.</li>
     <li>Select DIV and approve BUF LB, the defensive Power Player, for both entries. Open Lee and choose BUF DB. Leave Jo on the automatic credit.</li>
     <li>Finish to simulate kickoff and score both games. Following these steps gives Jo 52.50 and Lee 33.00.</li></ol>`;

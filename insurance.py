@@ -197,7 +197,7 @@ def handle(store, data, *, admin=False, token=''):
                             require(data.get('active') is True,'Confirm replacement was active for this game')
                             announced=data.get('announced')
                             require(data.get('inactive') is True and type(announced) is int and
-                                    0<announced<=min(now,at-5400),'Verify inactive and OUT by 90 minutes before kickoff')
+                                    0<announced<=now and announced<at,'Confirm the player was officially ruled OUT before scheduled kickoff')
                             source+=f' inactive confirmed, OUT at {announced}'
                         state='approved' if action=='approve' else 'declined'
                     else:
