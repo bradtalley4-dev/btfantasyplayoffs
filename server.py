@@ -111,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
    self.reply(429,{'error':'Too many requests; retry later'}); return
   audit_request=post and self.path=='/api/admin/postseason-audit'
   rehearsal_request=post and self.path=='/api/admin/rehearsal'
-  preview_request=post and self.path in ('/api/admin/injury-rehearsal','/api/admin/research-preview','/api/admin/entry-rehearsal','/api/admin/commissioner-rehearsal')
+  preview_request=post and self.path in ('/api/admin/injury-rehearsal','/api/admin/research-preview','/api/admin/entry-rehearsal','/api/admin/commissioner-rehearsal','/api/admin/postgame-rehearsal')
   snap_request=post and self.path=='/api/admin/snap-review'
   s=None if snap_request or practice or audit_request or rehearsal_request or preview_request else Store(DB)
   try:
@@ -168,7 +168,11 @@ class Handler(BaseHTTPRequestHandler):
     if not DIAGNOSTIC_LOCK.acquire(blocking=False): raise ValueError('Another refresh is running')
     try:
      try:
-      if self.path=='/api/admin/commissioner-rehearsal':
+      if self.path=='/api/admin/postgame-rehearsal':
+       if DEMO: raise PermissionError('Staging website required')
+       import postgame_demo
+       report=postgame_demo.run(d.get('choice'))
+      elif self.path=='/api/admin/commissioner-rehearsal':
        if DEMO: raise PermissionError('Staging website required')
        import commissioner_rehearsal
        report=commissioner_rehearsal.start()

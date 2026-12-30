@@ -19,7 +19,7 @@ def _write(database, season, report):
         db.execute('INSERT OR REPLACE INTO live_refresh_report VALUES (?,?)',(season,json.dumps(report)))
 
 def status(database, season):
-    return dict(enabled=os.environ.get("BT_AUTO_LIVE_SEASON")==season, interval_seconds=int(os.environ.get("BT_AUTO_LIVE_INTERVAL","900")), report=_read(database,season), official=False)
+    return dict(postgame_enabled=os.getenv("BT_AUTO_POSTGAME_RECONCILE")=="1", enabled=os.environ.get("BT_AUTO_LIVE_SEASON")==season, interval_seconds=int(os.environ.get("BT_AUTO_LIVE_INTERVAL","900")), report=_read(database,season), official=False)
 
 from batch_reconciliation import refresh_batch
 from postgame_reconciliation import fetch_and_reconcile
@@ -30,6 +30,19 @@ def postgame_due(database, season):
     with closing(LifecycleStore(database).db) as db:
         store=LifecycleStore.__new__(LifecycleStore); store.db=db
         return store.state(season)[1] and not store.archived(season) and any(g["status"] in ("reported","final") for g in games(store,season))
+
+def postgame_cycle(database, season, enabled, supplement, due=postgame_due):
+    postgame={'enabled':enabled,'attempted':False}
+    if postgame['enabled']:
+        try:
+            if due(database,season):
+                postgame['attempted']=True
+                postgame['result']=supplement(database,season)
+                postgame['ok']=True
+        except Exception as exc:
+            postgame['ok']=False
+            postgame['error']=type(exc).__name__
+    return postgame
 
 def run(database, season, *, batch=refresh_batch, supplement=fetch_and_reconcile, due=postgame_due):
     if not isinstance(season,str) or not re.fullmatch(r'20[0-9]{2}',season) or int(season)>time.gmtime().tm_year:
@@ -48,16 +61,7 @@ def run(database, season, *, batch=refresh_batch, supplement=fetch_and_reconcile
                 result=batch(database,season,limit=13,client=client)
             else:
                 result=batch(database,season,limit=13)
-            postgame={'enabled':os.environ.get('BT_AUTO_POSTGAME_RECONCILE')=='1','attempted':False}
-            if postgame['enabled']:
-                try:
-                    if due(database,season):
-                        postgame['attempted']=True
-                        postgame['result']=supplement(database,season)
-                        postgame['ok']=True
-                except Exception as exc:
-                    postgame['ok']=False
-                    postgame['error']=type(exc).__name__
+            postgame=postgame_cycle(database, season, os.getenv('BT_AUTO_POSTGAME_RECONCILE')=='1', supplement, due)
             result['postgame']=postgame
             result["status_results"]=status_results
             summary=dict(at=stamp(),eligible=result.get('eligible'),failed=result.get('failed'),games=[dict(game=r['game'],ok=r['ok'],error=r.get('error'),matched=r.get('result',{}).get('matched'),unresolved=len(r.get('result',{}).get('unresolved',[]))) for r in result.get('results',[])])

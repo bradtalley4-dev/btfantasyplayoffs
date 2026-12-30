@@ -16,7 +16,7 @@ def closing_store(store):
 
 YEAR='2026'
 
-def fixture(s):
+def fixture(s, *, alternate_defense=False):
     teams='BUF BAL CIN CLE DEN HOU KC PHI DAL NYG SEA SF LAR DET'.split()
     players=[dict(id=t+p,name=t+' '+p,team=t,pos=p,reference_games=10,reference_ppg=20)
              for t in teams for p in ('QB','RB','WR','TE','DL','LB','DB')]
@@ -29,6 +29,8 @@ def fixture(s):
     for name in ('Jo','Lee'):
         token=s.invite(YEAR,name)
         tokens.append(token)
+        if alternate_defense and name=='Lee':
+            picks={**picks,'BUF-D':'BUFLB','AFC-D':'BUFDL'}
         s.submit(token,picks,dict(AFC='BUF',NFC='PHI'))
     s.close(YEAR)
     s.reveal(YEAR)

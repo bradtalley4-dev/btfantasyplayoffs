@@ -21,7 +21,7 @@ def authorize(db, path, post, token, admin):
     if path.startswith('/practice/') or path in {
         '/api/admin/browser-test', '/api/admin/rehearsal', '/api/admin/snap-review',
         '/api/admin/research-preview', '/api/admin/entry-rehearsal',
-        '/api/admin/commissioner-rehearsal',
+        '/api/admin/commissioner-rehearsal', '/api/admin/postgame-rehearsal',
     }:
         raise denied
     if admin and hmac.compare_digest(token, admin):

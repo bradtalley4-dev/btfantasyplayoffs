@@ -268,7 +268,7 @@ loadAdmin=async function(){
     launch.hidden=true;
    }catch(e){links.textContent=e.message;launch.disabled=false}
   };
-  box.append(practice,commissionerPractice());
+  box.append(practice,commissionerPractice(),postgamePractice());
   button.textContent='Preview 2025 players with 2026 scoring';
   button.onclick=async()=>{
    box.inert=true;$('infoResult').textContent='Loading historical rosters and scores…';
@@ -403,6 +403,42 @@ function renderInjuryReview(panel,r){
  }
  search.oninput=team.onchange=draw;
  draw();
+}
+
+function postgamePractice(){
+ const box=document.createElement('section');
+ box.id='postgamePractice';
+ box.innerHTML=`<h3>Postgame Rehearsal</h3>
+ <p>Try a fictional Wild Card game. Jo has the Buffalo linebacker as a Power Player. Lee has the same player as a standard pick. Each run uses a temporary database and simulated feeds. Competition scores stay unchanged.</p>
+ <button type="button">Run Postgame Check</button>
+ <div role="status"></div><div hidden>
+ <button type="button" data-choice="supplement">Use nflverse and Publish Practice Scores</button>
+ <button type="button" data-choice="live">Use Live Count and Publish Practice Scores</button></div>
+ <div aria-live="polite"></div>`;
+ const status=box.querySelector('[role=status]'),choices=status.nextElementSibling,result=box.lastElementChild;
+ const buttons=box.querySelectorAll('button');
+ for(const button of buttons)button.onclick=async()=>{
+  buttons.forEach(b=>b.disabled=true);
+  choices.hidden=true;
+  result.replaceChildren();
+  status.textContent='Reconciling practice records…';
+  try{
+   const choice=button.dataset.choice;
+   const data=await api('/api/admin/postgame-rehearsal',{choice},adminKey);
+   if(!data.blocked||data.changed!==1||data.repeated!==0)throw Error('Unexpected practice result. Check the review and duplicate safeguards.');
+   status.innerHTML='<p><strong>One discrepancy blocked publication.</strong> Postgame verification added one forced fumble. A second check made no changes.</p>'+
+    table(['Statistic','Live','nflverse'],[['Solo Tackles',esc(data.dispute.live),esc(data.dispute.supplement)],['Forced Fumbles','Pending',esc(data.forced)]]);
+   if(!choice)status.insertAdjacentHTML('beforeend','<p>The fictional gamebook confirms three solo tackles. Choose a count to see how it affects both entries.</p>');
+   else{
+    const prior=new Map(data.before.map(p=>[p.name,p.total]));
+    result.innerHTML='<p>Practice scores using '+(choice==='live'?'the live count':'nflverse')+'. Repeated publication changed '+esc(data.repeat_publication)+' records.</p>'+
+     table(['Participant','Before','After','Rank'],data.after.map(p=>[esc(p.name),fmt(prior.get(p.name)),fmt(p.total),p.rank]));
+   }
+   choices.hidden=false;
+  }catch(e){status.textContent=e.message}
+  finally{buttons.forEach(b=>b.disabled=false)}
+ };
+ return box;
 }
 
 function commissionerPractice(){
