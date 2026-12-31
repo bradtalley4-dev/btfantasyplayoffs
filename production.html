@@ -86,6 +86,7 @@ dialog.history-study{width:min(1400px,96vw)}
 .insurance label{display:block;margin:10px 0}
 .insurance select,.insurance input{max-width:100%}
 .insurance p[role=status]{font-weight:600}
+@media(max-height:800px),(max-width:600px){.entry-tracker{position:static}}
 </style><header><div class="brand">BT FANTASY PLAYOFFS<small>THE ULTIMATE POSTSEASON CHALLENGE</small></div><label>Season <select id="year"></select></label></header><nav id="nav"></nav><main id="main"></main><footer>BT Fantasy Playoffs • Official competition • Scores provisional</footer><script>
 function publishedLeader(entries,leaders){
  if(!entries.length||!leaders?.length)return {label:'Awaiting statistics',points:null};
@@ -160,9 +161,16 @@ function quotaCard(label,n,target){
  const state=n===target?'met':n>target?'over':'pending';
  return `<div class="card quota ${state}"><span class="eyebrow">${label}</span><strong>${n} / ${target}</strong><small>${n===target?'Complete':n>target?'Over limit':'Remaining: '+(target-n)}</small></div>`;
 }
+function jumpToOpenPick(){
+ const fields=[...document.querySelectorAll('.pickgrid select')];
+ const next=fields.find(field=>!field.value);
+ if(!next)return;
+ next.focus({preventScroll:true});
+ next.scrollIntoView({block:'center'});
+}
 function refreshEntryStatus(){
  const count=match=>slots(y).filter(s=>match(s)&&POOLS[y].some(p=>p.id===draft(y).picks[s.key]&&eligible(p,s))).length;
- let y=$('year').value,v=validate(y,draft(y));if(!$('entryStatus'))return;$('entryStatus').innerHTML=`<label for="rosterProgress"><strong>Roster progress: ${v.filled} / 32</strong></label><progress id="rosterProgress" max="32" value="${v.filled}"></progress><div class="cards">${quotaCard('Defense',count(s=>s.team&&s.side==='D'),14)}${quotaCard('Power Players',count(s=>s.conference),4)}${OFF.map(p=>quotaCard(p,v.counts[p],QUOTA[p])).join('')}</div><p>${v.errors.length?esc(v.errors[0])+' · '+(32-v.filled)+' player selections remaining':'All checks passed. Ready to submit.'}</p>`}
+ let y=$('year').value,v=validate(y,draft(y));if(!$('entryStatus'))return;$('entryStatus').innerHTML=`<label for="rosterProgress"><strong>Roster progress: ${v.filled} / 32</strong></label><progress id="rosterProgress" max="32" value="${v.filled}"></progress>${v.filled<32||!draft(y).pred.AFC||!draft(y).pred.NFC?'<button type="button" onclick="jumpToOpenPick()">Go to First Empty Pick</button>':''}<div class="cards">${quotaCard('Defense',count(s=>s.team&&s.side==='D'),14)}${quotaCard('Power Players',count(s=>s.conference),4)}${OFF.map(p=>quotaCard(p,v.counts[p],QUOTA[p])).join('')}</div><p>${v.errors.length?esc(v.errors[0])+' · '+(32-v.filled)+' player selections remaining':'All checks passed. Ready to submit.'}</p>`}
 function exportEntry(){let y=$('year').value,d=draft(y),v=validate(y,d);if(v.errors.length){$('entryMessage').textContent=v.errors.join('; ');return}let payload={season:y,mode:'practice',name:d.name,predictions:d.pred,players:slots(y).map(s=>({...s,...POOLS[y].find(p=>p.id===d.picks[s.key])}))};let u=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='BT-practice-entry-'+y+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);$('entryMessage').textContent='Practice entry exported. No official submission was made.'}
 
 const adminMemory={};
@@ -1007,15 +1015,32 @@ loadAdmin=async function(){
 /*LEAGUE_UI*/
 const adminNavigationBase=loadAdmin;
 function adminCategory(title){
+ if(/rehearsal/i.test(title))return 'Rehearsals';
  if(/participant|invitation/i.test(title))return 'Participants';
  if(/competition status|activity log/i.test(title))return 'Overview';
  if(/injury insurance|availability|annual competition|player pool|create first season/i.test(title))return 'Competition';
  if(/scoring coefficients/i.test(title))return 'Scoring & rules';
- if(/injury rehearsal|live game rehearsal|postseason audit|database protection|diagnostic status|connectivity test|compatibility test/i.test(title))return 'System & diagnostics';
+ if(/postseason audit|database protection|diagnostic status|connectivity test|compatibility test/i.test(title))return 'System & diagnostics';
  if(/statistics|stat correction|score update|scoring publication|provisional standings/i.test(title))return 'Live statistics';
  return 'Other tools';
 }
-loadAdmin=async function(){await adminNavigationBase();const body=$('adminBody'),nav=$('adminTools');if(page!=='Commissioner'||!body||!nav)return;nav.replaceChildren();const groups=new Map();for(const panel of body.children){if(!panel.classList.contains('panel'))continue;const heading=panel.querySelector('h2');if(!heading)continue;const category=adminCategory(heading.textContent);if(!groups.has(category))groups.set(category,[]);groups.get(category).push([panel,heading]);}for(const category of ['Overview','Participants','Competition','Scoring & rules','Live statistics','System & diagnostics','Other tools']){if(!groups.has(category))continue;const group=document.createElement('div');group.className='admin-tool-group';const label=document.createElement('strong');label.textContent=category;group.append(label);for(const [panel,heading] of groups.get(category)){const button=document.createElement('button');button.type='button';button.textContent=heading.textContent;button.addEventListener('click',()=>{panel.scrollIntoView({block:'start'});heading.tabIndex=-1;heading.focus({preventScroll:true});});group.append(button);}nav.append(group);}};
+loadAdmin=async function(){await adminNavigationBase();const body=$('adminBody'),nav=$('adminTools');if(page!=='Commissioner'||!body||!nav)return;nav.replaceChildren();const groups=new Map();
+ function add(panel,heading){
+  if(!heading)return;
+  const category=adminCategory(heading.textContent);
+  if(!groups.has(category))groups.set(category,[]);
+  groups.get(category).push([panel,heading]);
+ }
+ for(const panel of body.children){
+  if(!panel.classList.contains('panel'))continue;
+  add(panel,panel.querySelector('h2'));
+  if(panel.id==='infoPanel'){
+   for(const heading of panel.querySelectorAll(':scope > section > h3')){
+    if(/rehearsal/i.test(heading.textContent))add(heading.parentElement,heading);
+   }
+  }
+ }
+ for(const category of ['Overview','Participants','Competition','Scoring & rules','Live statistics','Rehearsals','System & diagnostics','Other tools']){if(!groups.has(category))continue;const group=document.createElement('div');group.className='admin-tool-group';const label=document.createElement('strong');label.textContent=category;group.append(label);for(const [panel,heading] of groups.get(category)){const button=document.createElement('button');button.type='button';button.textContent=heading.textContent;button.addEventListener('click',()=>{panel.scrollIntoView({block:'start'});heading.tabIndex=-1;heading.focus({preventScroll:true});});group.append(button);}nav.append(group);}};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('#nav details[open]'))if(!d.contains(e.target))d.open=false});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){for(const d of document.querySelectorAll('#nav details[open]')){const focused=d.contains(document.activeElement);d.open=false;if(focused)d.querySelector('summary').focus();}}});
 if(invitationMode){
