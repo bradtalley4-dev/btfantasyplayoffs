@@ -143,7 +143,9 @@ if(practicing){
  document.getElementById('nav').before(banner);
  document.title='Entry rehearsal · BT Fantasy Playoffs';
 }
-const DATA={}; const rounds=['Wild Card','Divisional','Conference','Super Bowl']; const pages=['Home','Leaderboard','Rounds','Participants','Scoring leaders','Ownership','Power players','Predictions','Matchups','Rules','Submit entry','Commissioner']; let page=practicing?'Submit entry':'Home', selected=0, round=0, pos='All', query=''; const $=id=>document.getElementById(id), fmt=n=>{const v=Number(n);if(!Number.isFinite(v))return '—';const [m,e='0']=Math.abs(v).toString().split('e');const cents=Math.round(Number(m+'e'+(Number(e)+2)));return (v<0&&cents!==0?'-':'')+(cents/100).toFixed(2)}, sum=a=>a.reduce((x,y)=>x+y,0), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); const table=(heads,rows)=>`<div class="panel"><table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`; const card=(k,v)=>`<div class="card"><span class="eyebrow">${k}</span><strong>${v}</strong></div>`; function mainNavigation(){
+const DATA={}; const rounds=['Wild Card','Divisional','Conference','Super Bowl']; const pages=['Home','Leaderboard','Rounds','Participants','Scoring leaders','Ownership','Power players','Predictions','Matchups','Rules','Submit entry','Commissioner']; let page=practicing?'Submit entry':'Home', selected=0, round=0, pos='All', query=''; const $=id=>document.getElementById(id), fmt=n=>{const v=Number(n);if(!Number.isFinite(v))return '—';const [m,e='0']=Math.abs(v).toString().split('e');const cents=Math.round(Number(m+'e'+(Number(e)+2)));return (v<0&&cents!==0?'-':'')+(cents/100).toFixed(2)}, sum=a=>a.reduce((x,y)=>x+y,0), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); /* ROSTER_START */
+const table=(heads,rows)=>`<div class="panel"><table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`; /* ROSTER_END */
+const card=(k,v)=>`<div class="card"><span class="eyebrow">${k}</span><strong>${v}</strong></div>`; function mainNavigation(){
  const groups=[['Home'],['Standings','Leaderboard','Rounds','Participants'],['Players','Scoring leaders','Ownership','Power players'],['Research'],['League chat'],['NFL playoffs','Matchups','Predictions'],['Rules'],['Submit entry'],['History'],['Commissioner']];
  const button=p=>`<button type="button" class="${p===page?'active':''}" ${p===page?'aria-current="page"':''} onclick="go('${p}')">${p}${p==='League chat'?'<span id="chatNew" class="chat-new" hidden>New</span>':''}</button>`;
  if(practicing)return ['Submit entry','Research','Rules','League chat'].map(button).join('');
@@ -813,6 +815,7 @@ loadAdmin=async function(){await coverageAdminBase();if(page!=='Commissioner'||!
  button.onclick=async()=>{button.disabled=true;out.textContent='Retrieving reference statistics…';try{const draft_token=$('identityJobAnchor')?.dataset.draftToken;if(!draft_token)throw Error('Generate a player pool preview first.');const r=await api('/api/admin/historical-identity-coverage',{draft_token},adminKey);out.textContent=JSON.stringify(r,null,2)}catch(e){out.textContent=e.message}finally{button.disabled=false}};
 };
 
+/* ROSTER_START */
 function statLabel(k, archived=false) {
  const labels={def_fumbles_forced:'Forced fumbles',def_interceptions:'Defensive interceptions',passing_interceptions:'Interceptions thrown',def_pass_defended:'Passes defended',def_tackles_solo:'Solo tackles',def_tackle_assists:'Assisted tackles',def_sacks:'Sacks',fumbles_touchdowns:'Fumble TD report',interception_touchdowns:'Interception TD report',
                kick_return_touchdowns:'Kick return TD report',punt_return_touchdowns:'Punt return TD report',
@@ -821,6 +824,7 @@ function statLabel(k, archived=false) {
  return labels[k] || k.replace(/^def_/,'Defensive ').replaceAll('_',' ');
 }
 
+/* ROSTER_END */
 async function loadReview(change={}) {
  const box=$('statReview'), season=$('year').value;
  if(!box)return;

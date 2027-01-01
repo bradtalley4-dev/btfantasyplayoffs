@@ -1,3 +1,4 @@
+/* ROSTER_START */
 const availabilityNames={'IR-R':'Injured reserve (provider code IR-R, return unconfirmed)',IR:'Injured reserve',SUS:'Suspended',PUP:'Physically unable to perform',NFI:'Non-football injury or illness',RES:'Reserve (reason unconfirmed)',INA:'Inactive for the roster week',OUT:'Out',DOUB:'Doubtful',QUES:'Questionable',UNK:'Unverified designation'};
 const leagueTime=t=>t?new Date(t*1000).toLocaleString():'unavailable';
 function badge(p){
@@ -30,12 +31,12 @@ function breakdown(p,w){
 function profile(players){
  const box=document.createElement('dialog');
  box.className='league-profile';
- box.innerHTML='<form method="dialog"><button>Close</button></form><h2>Regular season</h2>'+
+ box.innerHTML='<button type="button" data-close>Close</button><h2>Regular season</h2>'+
  table(['Player',...metrics],players.map(p=>[esc(p.name)+badge(p),...p.metrics.map(scoreText)]))+
  players.map(p=>{
   const peak=Math.max(1,...p.weeks.map(w=>Math.abs(w.points)));
   return `<h3>${esc(p.name)} · ${esc(p.team)} · ${esc((p.positions||[p.pos]).join('/'))}${badge(p)}</h3>
-   <p>Availability updated ${leagueTime(p.status_at)} · Stats imported ${leagueTime(p.research_at)}</p>`+
+   ${p.historical?'<p>2025 regular season · 2026 scoring</p>':`<p>Availability updated ${leagueTime(p.status_at)} · Stats imported ${leagueTime(p.research_at)}</p>`}`+
    (p.injury_source?'<p><strong>BALLDONTLIE · '+leagueTime(p.status_at)+'</strong> '+esc(p.injury_comment||'')+'</p>':'')+
    (p.weeks.length?'<div class="league-chart" aria-hidden="true">'+p.weeks.map(w=>
     `<div title="${scoreText(w.points)}" style="height:${Math.max(1,100*Math.abs(w.points)/peak)}%;background:${w.points<0?'#b21c2d':'#275481'}"><small>${esc(w.week)}</small></div>`).join('')+'</div>'+
@@ -44,9 +45,34 @@ function profile(players){
     breakdown(p,w)])):'<p>No weekly records available.</p>');
  }).join('')+statusNote;
  document.body.append(box);
+ box.querySelector('[data-close]').onclick=()=>box.close();
  box.onclose=()=>box.remove();
  box.showModal();
 }
+function addWeeklyButtons(pool,load){
+ for(const el of document.querySelectorAll('select[data-slot]')){
+  const p=pool.find(p=>p.id===el.value);
+  if(!p)continue;
+  el.parentElement.querySelector('strong').insertAdjacentHTML('beforeend',badge(p));
+  const btn=document.createElement('button');
+  btn.type='button';btn.textContent='Weekly scores · '+p.name;
+  btn.onclick=async()=>{
+   try{
+    btn.disabled=true;btn.textContent="Loading weekly scores…";
+    const list=await load();
+    if(!btn.isConnected)return;
+    const player=list.find(x=>x.id===p.id);
+    if(!player)throw Error('Missing player');
+    btn.textContent='Weekly scores · '+p.name;
+    profile([player]);
+   }catch(e){btn.textContent='Retry weekly scores · '+p.name}
+   finally{btn.disabled=false}
+  };
+  const group=document.createElement('div');
+  el.parentElement.before(group);group.append(el.parentElement,btn);
+ }
+}
+/* ROSTER_END */
 async function study(y){
  const {players}=await api('/api/research/'+y);
  return POOLS[y].map(p=>researchRow({...p,...(Object.hasOwn(players,p.id)?players[p.id]:{})}));
@@ -205,21 +231,7 @@ render=function(){
   (flags.length?'<p role="status">Check availability · '+flags.map(p=>esc(p.name)+badge(p)).join(' · ')+'</p>':'');
  note.querySelector('button').onclick=()=>go('Research');
  $('main').prepend(note);
- for(const el of document.querySelectorAll('select[data-slot]')){
-  const p=pool.find(p=>p.id===el.value);
-  if(!p)continue;
-  el.parentElement.querySelector('strong').insertAdjacentHTML('beforeend',badge(p));
-  const btn=document.createElement('button');
-  btn.type='button';btn.textContent='Weekly scores · '+p.name;
-  btn.onclick=async()=>{
-   try{
-    const list=await study(y);
-    if(btn.isConnected)profile(list.filter(x=>x.id===p.id));
-   }catch(e){btn.textContent=e.message}
-  };
-  const group=document.createElement('div');
-  el.parentElement.before(group);group.append(el.parentElement,btn);
- }
+ addWeeklyButtons(pool,()=>study(y));
 };
 
 const previousInfoAdmin=loadAdmin;

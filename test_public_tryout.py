@@ -1,5 +1,6 @@
 from contextlib import closing
 from http.client import HTTPConnection
+import gzip
 import json
 import threading
 
@@ -27,7 +28,10 @@ def test_public_practice_boundary(monkeypatch,tmp_path):
             with closing(HTTPConnection(*http.server_address,timeout=5)) as conn:
                 conn.request(method,url)
                 r=conn.getresponse()
-                return r.status,r.read().decode()
+                body=r.read()
+                if r.getheader('Content-Encoding')=='gzip':
+                    body=gzip.decompress(body)
+                return r.status,body.decode()
         try:
             code,html=request('/try?source=jan5')
             assert code==200 and 'rosterFields' in html
@@ -38,12 +42,19 @@ def test_public_practice_boundary(monkeypatch,tmp_path):
             players=json.loads(body)
             assert len(players)==98 and all('weekly' not in p for p in players)
             assert all('reference_ppg' in p for p in players)
+            assert 'addWeeklyButtons' in html and 'Weekly scores' in html
+            code,body=request('/try/weekly')
+            details=json.loads(body)
+            assert code==200 and set(details)=={p['id'] for p in players}
+            assert set(details['BUFQB'])=={'weights','weekly','reference_games'}
+            assert details['BUFQB']['weekly'][0]['points']==2
             for url in ('/','/try/other','/api/seasons','/practice/api/draft'):
                 assert request(url)[0]==401
-            for url in ('/try','/try/players','/api/submit','/api/draft'):
+            for url in ('/try','/try/players','/try/weekly','/api/submit','/api/draft'):
                 assert request(url,'POST')[0]==401
             monkeypatch.setenv('BT_MODE','production')
             assert request('/try')[0]==401
+            assert request('/try/weekly')[0]==401
             assert not path.exists()
         finally:
             http.shutdown()
