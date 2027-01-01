@@ -96,6 +96,21 @@ class Handler(BaseHTTPRequestHandler):
     self.reply(200,{'status':'ok'})
    except sqlite3.Error: self.reply(503,{'status':'unavailable'})
    return
+  # Only these read-only staging resources are public. Private routes still require auth.
+  if (not post and not DEMO and os.getenv('BT_MODE','staging')=='staging'
+      and self.path.partition('?')[0] in ('/try','/try/','/try/players')):
+   import public_tryout
+   if self.path.partition('?')[0]=='/try/players':
+    self.reply(*public_tryout.roster.get())
+    return
+   b=public_tryout.page()
+   self.send_response(200)
+   self.send_header('Content-Type','text/html; charset=utf-8')
+   self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'")
+   self.send_header('Content-Length',str(len(b)))
+   self.end_headers()
+   self.wfile.write(b)
+   return
   if STAGING:
    expected='Basic '+base64.b64encode(('tester:'+STAGING).encode()).decode()
    if not hmac.compare_digest(self.headers.get('Authorization','').encode(),expected.encode()):

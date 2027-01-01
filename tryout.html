@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Try the Roster Builder | BT’s Fantasy Playoffs 2027</title>
+<style>/* SHARED_STYLE */
+#sample{max-width:1100px;margin:auto;padding:16px}
+#sample .note{line-height:1.55}
+#reviewPractice{background:#163f74;color:white}
+#summary{scroll-margin-top:76px}
+#summary li{line-height:1.6}
+#sample h1{font-size:clamp(24px,4vw,34px)}
+</style>
+<header><div class="brand">BT’S FANTASY PLAYOFFS 2027<small>THE ULTIMATE POSTSEASON CHALLENGE</small></div></header>
+<main id="sample">
+<h1>Try the Roster Builder</h1>
+<div class="note"><strong>Practice Only · 2025 playoff teams</strong><br>Try last year’s players with this year’s scoring. Your picks stay on this page and disappear when you reload. You’ll get a separate private link for your official entry.</div>
+<p>Pick two Super Bowl teams, four Power Players and 28 standard players. The 32-player tracker excludes your two team predictions. Player statuses are historical. An asterisk marks incomplete stats.</p>
+<input type="hidden" id="year" value="2026">
+<div id="builder"><p role="status">Loading the 2025 playoff roster…</p></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
+const fmt=v=>Number(v).toFixed(2);
+const POOLS={},yearKey='2026';
+let picks;
+function draft(){return picks}
+function saveDraft(){}
+function resetRoster(){
+ picks={name:'Practice',picks:{},pred:{}};
+ render();
+}
+function render(){
+ $('builder').innerHTML=rosterFields(yearKey)+`<section class="panel">
+ <button id="reviewPractice" type="button" onclick="review()">Review Practice Picks</button>
+ <button type="button" onclick="if(confirm('Clear all practice picks?'))resetRoster()">Start Over</button>
+ <div id="summary" tabindex="-1"></div></section>`;
+ refreshEntryStatus();
+}
+function review(){
+ const v=validate(yearKey,picks);
+ const summary=$('summary');
+ const chosen=new Map(POOLS[yearKey].map(p=>[p.id,p]));
+ summary.innerHTML='<h2>Your Practice Picks</h2><p>'+(v.errors.length?esc(v.errors[0]):'Practice complete! Nothing was submitted.')+'</p>'+
+ '<p>Super Bowl · '+['AFC','NFC'].map(c=>esc(picks.pred[c]||'Undecided')).join(' vs. ')+'</p><ul>'+
+ slots(yearKey).filter(s=>chosen.has(picks.picks[s.key])).map(s=>'<li>'+esc(s.label)+' · <strong>'+esc(chosen.get(picks.picks[s.key]).name)+'</strong></li>').join('')+'</ul>';
+ summary.focus({preventScroll:true});summary.scrollIntoView();
+}
+/* SHARED_ROSTER */
+async function loadPlayers(){
+ try{
+  const res=await fetch('/try/players',{credentials:'omit'});
+  if(res.status===202){setTimeout(loadPlayers,2500);return}
+  if(!res.ok)throw Error();
+  POOLS[yearKey]=await res.json();
+  resetRoster();
+ }catch{
+  $('builder').innerHTML='<p role="alert">The practice roster is temporarily unavailable. Please try again in a minute.</p><button onclick="location.reload()">Retry</button>';
+ }
+}
+loadPlayers();
+</script></html>
