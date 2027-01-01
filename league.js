@@ -424,11 +424,11 @@ function postgamePractice(){
  <p>The fictional gamebook confirms three solo tackles and one forced fumble for the Buffalo linebacker. All other players have no scoring plays in this exercise.</p>
  <button type="button" data-choice="supplement">Use nflverse (3)</button>
  <button type="button" data-choice="live">Use Live Count (4)</button>
- <fieldset disabled><legend>Practice Coverage Review</legend>
- <label><input type="checkbox"> I checked the fictional gamebook and missing records.</label>
- <label>Practice review reason <input type="text" maxlength="1000" placeholder="Verified against gamebook"></label>
+ <fieldset class="coverage-form" disabled><legend>Practice Coverage Review</legend>
+ <label><input type="checkbox" required> I checked the fictional gamebook and missing records.</label>
+ <label>Practice review reason (required)<input type="text" required maxlength="1000"></label>
  </fieldset>
- <button type="button" data-publish disabled>Publish Practice Scores</button></div>
+ <p role="status" data-guide></p><button type="button" data-publish disabled>Publish Practice Scores</button></div>
  <div data-result aria-live="polite"></div>`;
  const get=s=>box.querySelector(s);
  const start=get('[data-start]'),status=get('[role=status]'),controls=get('[data-controls]');
@@ -438,6 +438,7 @@ function postgamePractice(){
  function sync(){
   box.querySelectorAll('button').forEach(b=>b.disabled=busy);
   fields.disabled=busy||!ready;
+  get('[data-guide]').textContent=busy?'':ready?coverageHint(coverage,reason,'Publish Practice Scores'):'Choose a tackle count above to unlock the coverage review.';
   publish.disabled=busy||!ready||!coverage.checked||!reason.value.trim();
  }
  coverage.onchange=reason.oninput=sync;
@@ -644,6 +645,8 @@ async function insurancePanel(root,season,admin,session=null){
    body.innerHTML='<button type="button" class="reload">Refresh decisions</button>';
    body.querySelector('button').onclick=()=>refresh();
    message.textContent=notice||(!data.writable?'Changes are closed.':!data.games.length?'No available game decisions.':'');
+   const noticeArea=admin&&!session?$('injuryNotice'):null;
+   noticeArea?.replaceChildren();
    if(!data.games.length)return;
    const pending=g=>g.affected.reduce((n,a)=>n+a.entries.filter(e=>e.choice.state==='requested').length,0);
    const games=data.games.sort((a,b)=>pending(b)-pending(a)||Number(b.opened)-Number(a.opened)||
@@ -762,6 +765,30 @@ async function insurancePanel(root,season,admin,session=null){
    }
    picker.onchange=draw;
    draw();
+   const waiting=games.filter(g=>pending(g));
+   if(admin&&waiting.length){
+    const alert=document.createElement('div'),heading=document.createElement('strong');
+    alert.className='request-alert';
+    const count=waiting.reduce((n,g)=>n+pending(g),0);
+    heading.textContent=(session?'Practice · ':'')+count+' pending injury '+(count===1?'request':'requests');
+    alert.append(heading);
+    for(const g of waiting){
+     const jump=document.createElement('button');
+     jump.type='button';
+     jump.textContent='Review '+g.away+' at '+g.home+' ('+pending(g)+')';
+     jump.onclick=()=>{
+      if(!picker.isConnected||busy)return;
+      picker.value=g.game;
+      draw();
+      const first=body.querySelector('summary.request-pending')||picker;
+      first.focus({preventScroll:true});
+      first.scrollIntoView({block:'center'});
+     };
+     alert.append(jump);
+    }
+    if(noticeArea)noticeArea.append(alert);
+    else body.prepend(alert);
+   }
   }catch(e){message.textContent=e.message;}
  }
  await refresh();

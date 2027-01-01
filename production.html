@@ -87,6 +87,27 @@ dialog.history-study{width:min(1400px,96vw)}
 .insurance select,.insurance input{max-width:100%}
 .insurance p[role=status]{font-weight:600}
 @media(max-height:800px),(max-width:600px){.entry-tracker{position:static}}
+.coverage-form{display:grid;gap:12px;border:1px solid #bdcde0;border-radius:10px;padding:16px;min-width:0;margin:14px 0}
+.coverage-form input[type=text],#pubReason{display:block;width:min(100%,36rem);margin-top:6px;box-sizing:border-box}
+.coverage-form input[type=checkbox]{width:18px;height:18px;vertical-align:middle}
+.coverage-form button{justify-self:start}
+.coverage-form p{margin:0}
+.coverage-form button:enabled,.pick-tools button{background:#163f74;color:white}
+#adminTools [hidden]{display:none!important}
+#adminFind{display:block;width:min(100%,30rem);margin:6px 0}
+.request-alert{display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-left:4px solid #aa2137;background:#fff1f2;padding:12px;color:#95172a;margin:12px 0}
+.request-alert button{font-weight:700;color:inherit;border-color:#ce8994}
+.pick-tools{display:none}
+@media(max-width:700px){
+ .pickgrid{grid-template-columns:minmax(0,1fr)}
+ .pick select,.pick-tools select,.coverage-form input,#adminFind{font-size:16px;min-height:44px}
+ .coverage-form input[type=checkbox]{min-height:18px}
+ .pick-tools{position:sticky;top:0;z-index:6;background:#fff;display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid #c6d5e4}
+ .pick-tools select{flex:1;min-width:0;width:0}
+ .pick-tools button{padding:8px;min-height:44px}
+ .pickgrid select,#draftSaveStatus{scroll-margin-top:72px}
+ .entry-tracker{position:static}
+}
 </style><header><div class="brand">BT FANTASY PLAYOFFS<small>THE ULTIMATE POSTSEASON CHALLENGE</small></div><label>Season <select id="year"></select></label></header><nav id="nav"></nav><main id="main"></main><footer>BT Fantasy Playoffs • Official competition • Scores provisional</footer><script>
 function publishedLeader(entries,leaders){
  if(!entries.length||!leaders?.length)return {label:'Awaiting statistics',points:null};
@@ -155,11 +176,28 @@ function saveDraft(y){if(!official||official.season!==y||official.closed||offici
 async function flushDraft(y){if(draftBusy||!draftDirty||draftBlocked||official.closed||official.submitted)return;draftBusy=true;draftDirty=false;let d=draft(y);try{let r=await api('/api/draft',{picks:d.picks,pred:d.pred,revision:draftRevision});draftRevision=r.revision;showDraftStatus(draftDirty?'Unsaved changes…':'Draft saved. Resume using your private link.')}catch(e){draftDirty=true;draftBlocked=true;showDraftStatus('Save failed: '+e.message+' Copy your selections before reloading.')}finally{draftBusy=false;if(draftDirty&&!draftBlocked)flushDraft(y)}}
 window.addEventListener('beforeunload',e=>{if(draftDirty||draftBusy){e.preventDefault();e.returnValue=''}});
 function filterEntryPlayers(input){let select=input.parentElement.querySelector('select'),q=input.value.trim().toLowerCase();for(let option of select.options){option.hidden=!!option.value&&!option.selected&&!option.textContent.toLowerCase().includes(q)}}
-function changePick(key,id){let y=$('year').value;draft(y).picks[key]=id;saveDraft(y);render()}
-function entryPage(y){let d=draft(y),v=validate(y,d),pool=POOLS[y],teams=slots(y).filter(s=>s.team&&s.side==='O').map(s=>s.team);let chosen=new Set(Object.values(d.picks));let available=(p,s)=>{let current=pool.find(x=>x.id===d.picks[s.key]);return !(chosen.has(p.id)&&d.picks[s.key]!==p.id)&&(!s.team||s.side!=='O'||slotPos(current,s)===slotPos(p,s)||v.counts[slotPos(p,s)]<QUOTA[slotPos(p,s)])};let field=s=>`<label class="pick"><strong>${s.team?`<span class="team-code" data-team="${esc(s.team)}">${esc(s.team)}</span>`:""}${esc(s.label)}</strong><select data-slot="${s.key}" aria-label="${esc(s.label)}" onchange="changePick('${s.key}',this.value)"><option value="">Select player</option>${pool.filter(p=>eligible(p,s)).sort((a,b)=>(b.reference_ppg??-Infinity)-(a.reference_ppg??-Infinity)||a.name.localeCompare(b.name)).map(p=>`<option class="availability ${esc(p.status)}" value="${esc(p.id)}" ${d.picks[s.key]===p.id?'selected':''} ${!available(p,s)?'disabled':''}>${p.status?'['+esc(p.status)+'] ':''}${esc(p.name)} · ${esc(positionLabel(p,slotPos(p,s)))} · ${esc(p.team)}${p.reference_ppg==null?'':' · '+fmt(p.reference_ppg)+' reg PPG'+(p.partial?'*':'')}</option>`).join('')}</select></label>`;return `<h2>Build your entry</h2><div class="note">Practice mode using historical regular-season player records. Not an official submission. Drafts stay in this browser only.</div><div class="panel"><label>Your name <input maxlength="100" value="${esc(d.name)}" oninput="draft($('year').value).name=this.value;saveDraft($('year').value);refreshEntryStatus()"></label></div><div class="panel"><h2>Super Bowl predictions</h2><div class="pickgrid">${['AFC','NFC'].map(c=>`<label class="pick conference-${c}">${c} champion<select onchange="draft($('year').value).pred['${c}']=this.value;saveDraft($('year').value);refreshEntryStatus()"><option value="">Select team</option>${teams.filter(t=>conf(t)===c).map(t=>`<option value="${esc(t)}" ${d.pred[c]===t?'selected':''}>${esc(teamName(t))}</option>`).join('')}</select></label>`).join('')}</div></div><div class="panel entry-tracker" id="entryStatus"></div><div class="panel power-section"><h2>⚡ Offensive Power Players · 1.25× <span class="section-count">${slots(y).filter(s=>s.conference&&s.side==='O').filter(s=>d.picks[s.key]).length} / 2 selected</span></h2><div class="pickgrid">${slots(y).filter(s=>s.conference&&s.side==='O').map(field).join('')}</div></div><div class="panel power-section"><h2>⚡ Defensive Power Players · 1.25× <span class="section-count">${slots(y).filter(s=>s.conference&&s.side==='D').filter(s=>d.picks[s.key]).length} / 2 selected</span></h2><div class="pickgrid">${slots(y).filter(s=>s.conference&&s.side==='D').map(field).join('')}</div></div><div class="panel"><h2>Standard offense · 14 players <span class="section-count">${slots(y).filter(s=>s.team&&s.side==='O').filter(s=>d.picks[s.key]).length} / 14 selected</span></h2><p>Choose one offensive player per playoff team; meet the positional quotas above.</p><div class="pickgrid">${slots(y).filter(s=>s.team&&s.side==='O').map(field).join('')}</div></div><div class="panel"><h2>Standard defense · 14 players <span class="section-count">${slots(y).filter(s=>s.team&&s.side==='D').filter(s=>d.picks[s.key]).length} / 14 selected</span></h2><div class="pickgrid">${slots(y).filter(s=>s.team&&s.side==='D').map(field).join('')}</div></div><div class="panel"><button onclick="exportEntry()">Validate & export practice entry</button> <button onclick="if(confirm('Clear this draft?')){drafts[$('year').value]={name:'',picks:{},pred:{}};saveDraft($('year').value);render()}">Clear draft</button><p id="entryMessage" role="status"></p></div>`}
+function changePick(key,id){
+ const fields=()=>[...document.querySelectorAll('select[data-slot]')].find(el=>el.dataset.slot===key);
+ const top=fields()?.getBoundingClientRect().top;
+ let y=$('year').value;draft(y).picks[key]=id;saveDraft(y);render();
+ const field=fields();
+ if(field&&top!=null){
+  field.focus({preventScroll:true});
+  window.scrollBy(0,field.getBoundingClientRect().top-top);
+ }
+}
+function entryPage(y){let d=draft(y),v=validate(y,d),pool=POOLS[y],teams=slots(y).filter(s=>s.team&&s.side==='O').map(s=>s.team);let chosen=new Set(Object.values(d.picks));let available=(p,s)=>{let current=pool.find(x=>x.id===d.picks[s.key]);return !(chosen.has(p.id)&&d.picks[s.key]!==p.id)&&(!s.team||s.side!=='O'||slotPos(current,s)===slotPos(p,s)||v.counts[slotPos(p,s)]<QUOTA[slotPos(p,s)])};let field=s=>`<label class="pick"><strong>${s.team?`<span class="team-code" data-team="${esc(s.team)}">${esc(s.team)}</span>`:""}${esc(s.label)}</strong><select data-slot="${s.key}" aria-label="${esc(s.label)}" onchange="changePick('${s.key}',this.value)"><option value="">Select player</option>${pool.filter(p=>eligible(p,s)).sort((a,b)=>(b.reference_ppg??-Infinity)-(a.reference_ppg??-Infinity)||a.name.localeCompare(b.name)).map(p=>`<option class="availability ${esc(p.status)}" value="${esc(p.id)}" ${d.picks[s.key]===p.id?'selected':''} ${!available(p,s)?'disabled':''}>${p.status?'['+esc(p.status)+'] ':''}${esc(p.name)} · ${esc(positionLabel(p,slotPos(p,s)))} · ${esc(p.team)}${p.reference_ppg==null?'':' · '+fmt(p.reference_ppg)+' reg PPG'+(p.partial?'*':'')}</option>`).join('')}</select></label>`;return `<h2>Build your entry</h2><div class="note">Practice mode using historical regular-season player records. Not an official submission. Drafts stay in this browser only.</div><div class="panel"><label>Your name <input maxlength="100" value="${esc(d.name)}" oninput="draft($('year').value).name=this.value;saveDraft($('year').value);refreshEntryStatus()"></label></div><div class="panel"><h2>Super Bowl predictions</h2><div class="pickgrid">${['AFC','NFC'].map(c=>`<label class="pick conference-${c}">${c} champion<select onchange="draft($('year').value).pred['${c}']=this.value;saveDraft($('year').value);refreshEntryStatus()"><option value="">Select team</option>${teams.filter(t=>conf(t)===c).map(t=>`<option value="${esc(t)}" ${d.pred[c]===t?'selected':''}>${esc(teamName(t))}</option>`).join('')}</select></label>`).join('')}</div></div><div class="panel entry-tracker" id="entryStatus"></div><div class="pick-tools"><select aria-label="Jump to roster section" onchange="jumpRoster(this)"><option value="">Jump to…</option><option value="0">Super Bowl</option><option value="1">Power Offense</option><option value="2">Power Defense</option><option value="3">Standard Offense</option><option value="4">Standard Defense</option><option value="review">Review Entry</option></select><button type="button" id="pickNext" onclick="jumpToOpenPick()">Next Empty</button></div><div class="panel power-section"><h2>⚡ Offensive Power Players · 1.25× <span class="section-count">${slots(y).filter(s=>s.conference&&s.side==='O').filter(s=>d.picks[s.key]).length} / 2 selected</span></h2><div class="pickgrid">${slots(y).filter(s=>s.conference&&s.side==='O').map(field).join('')}</div></div><div class="panel power-section"><h2>⚡ Defensive Power Players · 1.25× <span class="section-count">${slots(y).filter(s=>s.conference&&s.side==='D').filter(s=>d.picks[s.key]).length} / 2 selected</span></h2><div class="pickgrid">${slots(y).filter(s=>s.conference&&s.side==='D').map(field).join('')}</div></div><div class="panel"><h2>Standard offense · 14 players <span class="section-count">${slots(y).filter(s=>s.team&&s.side==='O').filter(s=>d.picks[s.key]).length} / 14 selected</span></h2><p>Choose one offensive player per playoff team; meet the positional quotas above.</p><div class="pickgrid">${slots(y).filter(s=>s.team&&s.side==='O').map(field).join('')}</div></div><div class="panel"><h2>Standard defense · 14 players <span class="section-count">${slots(y).filter(s=>s.team&&s.side==='D').filter(s=>d.picks[s.key]).length} / 14 selected</span></h2><div class="pickgrid">${slots(y).filter(s=>s.team&&s.side==='D').map(field).join('')}</div></div><div class="panel"><button onclick="exportEntry()">Validate & export practice entry</button> <button onclick="if(confirm('Clear this draft?')){drafts[$('year').value]={name:'',picks:{},pred:{}};saveDraft($('year').value);render()}">Clear draft</button><p id="entryMessage" role="status"></p></div>`}
 function quotaCard(label,n,target){
  const state=n===target?'met':n>target?'over':'pending';
  return `<div class="card quota ${state}"><span class="eyebrow">${label}</span><strong>${n} / ${target}</strong><small>${n===target?'Complete':n>target?'Over limit':'Remaining: '+(target-n)}</small></div>`;
+}
+function jumpRoster(menu){
+ const section=menu.value;
+ menu.value='';
+ if(!section)return;
+ const target=section==='review'?$('draftSaveStatus')?.parentElement.querySelector('button'):
+  document.querySelectorAll('.pickgrid')[Number(section)]?.querySelector('select');
+ if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'center'})}
 }
 function jumpToOpenPick(){
  const fields=[...document.querySelectorAll('.pickgrid select')];
@@ -170,7 +208,14 @@ function jumpToOpenPick(){
 }
 function refreshEntryStatus(){
  const count=match=>slots(y).filter(s=>match(s)&&POOLS[y].some(p=>p.id===draft(y).picks[s.key]&&eligible(p,s))).length;
- let y=$('year').value,v=validate(y,draft(y));if(!$('entryStatus'))return;$('entryStatus').innerHTML=`<label for="rosterProgress"><strong>Roster progress: ${v.filled} / 32</strong></label><progress id="rosterProgress" max="32" value="${v.filled}"></progress>${v.filled<32||!draft(y).pred.AFC||!draft(y).pred.NFC?'<button type="button" onclick="jumpToOpenPick()">Go to First Empty Pick</button>':''}<div class="cards">${quotaCard('Defense',count(s=>s.team&&s.side==='D'),14)}${quotaCard('Power Players',count(s=>s.conference),4)}${OFF.map(p=>quotaCard(p,v.counts[p],QUOTA[p])).join('')}</div><p>${v.errors.length?esc(v.errors[0])+' · '+(32-v.filled)+' player selections remaining':'All checks passed. Ready to submit.'}</p>`}
+ let y=$('year').value,v=validate(y,draft(y));if(!$('entryStatus'))return;
+ const next=$('pickNext');
+ if(next){
+  const remaining=document.querySelectorAll('.pickgrid select').length-[...document.querySelectorAll('.pickgrid select')].filter(el=>el.value).length;
+  next.textContent=remaining?'Next Empty ('+remaining+')':'Review Entry';
+  next.onclick=remaining?jumpToOpenPick:()=>{const menu=next.previousElementSibling;menu.value='review';jumpRoster(menu)};
+ }
+ $('entryStatus').innerHTML=`<label for="rosterProgress"><strong>Roster progress: ${v.filled} / 32</strong></label><progress id="rosterProgress" max="32" value="${v.filled}"></progress>${v.filled<32||!draft(y).pred.AFC||!draft(y).pred.NFC?'<button type="button" onclick="jumpToOpenPick()">Go to First Empty Pick</button>':''}<div class="cards">${quotaCard('Defense',count(s=>s.team&&s.side==='D'),14)}${quotaCard('Power Players',count(s=>s.conference),4)}${OFF.map(p=>quotaCard(p,v.counts[p],QUOTA[p])).join('')}</div><p>${v.errors.length?esc(v.errors[0])+' · '+(32-v.filled)+' player selections remaining':'All checks passed. Ready to submit.'}</p>`}
 function exportEntry(){let y=$('year').value,d=draft(y),v=validate(y,d);if(v.errors.length){$('entryMessage').textContent=v.errors.join('; ');return}let payload={season:y,mode:'practice',name:d.name,predictions:d.pred,players:slots(y).map(s=>({...s,...POOLS[y].find(p=>p.id===d.picks[s.key])}))};let u=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='BT-practice-entry-'+y+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);$('entryMessage').textContent='Practice entry exported. No official submission was made.'}
 
 const adminMemory={};
@@ -318,7 +363,7 @@ render=function(){
 if(!invitationMode)render();
 const localAdminPage=adminPage;
 let adminKey='', adminVersion=0;
-adminPage=function(y){if(!location.protocol.startsWith('http'))return '<p>Production requires a running server.</p>';return `<div class="admin-heading"><h2>Commissioner Control Center</h2><p>Manage entries, scoring, season operations and data protection.</p></div><div class="note">Administrator credential stays in memory.</div><label>Administrator credential <input id="adminKey" type="password" autocomplete="off"></label> <button onclick="connectAdmin()">Connect</button> <button onclick="adminKey='';if(invitationMode)location.replace('/');else render()">Sign out</button><div id="adminStatus" role="status"></div><nav class="admin-tools" id="adminTools" aria-label="Commissioner section shortcuts"></nav><div id="adminBody"></div>`};
+adminPage=function(y){if(!location.protocol.startsWith('http'))return '<p>Production requires a running server.</p>';return `<div class="admin-heading"><h2>Commissioner Control Center</h2><p>Manage entries, scoring, season operations and data protection.</p></div><div class="note">Administrator credential stays in memory.</div><label>Administrator credential <input id="adminKey" type="password" autocomplete="off"></label> <button onclick="connectAdmin()">Connect</button> <button onclick="adminKey='';if(invitationMode)location.replace('/');else render()">Sign out</button><div id="adminStatus" role="status"></div><div id="injuryNotice" aria-live="polite"></div><div id="adminSearch" hidden><label>Find a Commissioner Tool<input id="adminFind" type="search" placeholder="Search by tool or category"></label><small role="status"></small></div><nav class="admin-tools" id="adminTools" aria-label="Commissioner section shortcuts"></nav><div id="adminBody"></div>`};
 async function connectAdmin(){
  if(invitationMode){
   if(inviteToken)return;
@@ -599,6 +644,11 @@ loadAdmin=async function(){await liveAdminBase();if(page!=='Commissioner'||!admi
   post?.enabled?'No reported or final games at last check.':'No postgame result available.');
  out.append(summary);
  if(r.error)out.append(document.createTextNode(' · Error: '+r.error));if(r.games)out.insertAdjacentHTML('beforeend',table(['Game','Result','Matched','Unresolved'],r.games.map(g=>[esc(g.game),esc(g.ok?'Retrieved':g.error),esc(g.matched??'—'),esc(g.unresolved??'—')])))};const act=async(run)=>{const b=$('liveRun'),c=$('liveCheck');b.disabled=c.disabled=true;try{if(run){$('liveResult').textContent='Refreshing…';const d=await api('/api/admin/refresh-live',{season:$('year').value},adminKey);if(d.busy){$('liveResult').textContent='Another refresh is running.';return}}await check();await loadReview()}catch(e){$('liveResult').textContent=e.message}finally{b.disabled=c.disabled=false}}; $('liveCheck').onclick=()=>act(false);$('liveRun').onclick=()=>act(true);await act(false)};
+function coverageHint(checkbox,reason,action){
+ if(!checkbox.checked)return 'Check the coverage box after reviewing the records.';
+ if(!reason.value.trim())return 'Type your review reason in the required field above.';
+ return 'Click “'+action+'” to open the confirmation dialog.';
+}
 function publicationReport(d,game,practice=false){
  const checks=d.checks, identities=d.warnings.filter(w=>w.kind==='Unmatched scoring record');
  const disputes=checks.flatMap(p=>p.disputes.map(x=>({...x,player:p})));
@@ -631,9 +681,17 @@ function publicationReport(d,game,practice=false){
 }
 const publicationAdminBase=loadAdmin;
 loadAdmin=async function(){await publicationAdminBase();if(page!=='Commissioner'||!adminKey||!$('adminBody')||$('gamePublicationPanel'))return;
-const box=document.createElement('div');box.id='gamePublicationPanel';box.className='panel';box.innerHTML='<h2>Official game scoring publication</h2><p>Review final-game coverage before publishing. Missing records are not automatically zero.</p><label>Final game <select id="pubGame"></select></label> <button id="pubPreview">Review publication</button><div id="pubReport" aria-live="polite"></div><label><input type="checkbox" id="pubCoverage"> I independently reviewed coverage, including absent players and corrections.</label><br><label>Review reason <input id="pubReason" maxlength="1000"></label> <button id="pubSubmit" disabled>Publish official scores</button>'; $('adminBody').append(box);
+const box=document.createElement('div');box.id='gamePublicationPanel';box.className='panel';box.innerHTML='<h2>Official game scoring publication</h2><p>Review final-game coverage before publishing. Missing records are not automatically zero.</p><label>Final game <select id="pubGame"></select></label> <button id="pubPreview">Review publication</button><div id="pubReport" aria-live="polite"></div><div class="coverage-form"><label><input type="checkbox" required id="pubCoverage"> I independently reviewed coverage, including absent players and corrections.</label><label>Review reason (required)<input id="pubReason" type="text" required maxlength="1000"></label><p id="pubHelp" role="status"></p><button id="pubSubmit" disabled>Publish official scores</button></div>'; $('adminBody').append(box);
 const y=$('year').value, out=$('pubReport'), select=$('pubGame'), submit=$('pubSubmit');let plan=null;
-const reset=()=>{plan=null;submit.disabled=true;$('pubCoverage').checked=false;$('pubReason').value='';};select.onchange=()=>{revision++;reset();out.textContent='Review the selected game.'};
+function updatePublication(){
+ const ready=!!plan?.ready;
+ $('pubCoverage').disabled=$('pubReason').disabled=!ready;
+ submit.disabled=!ready||!$('pubCoverage').checked||!$('pubReason').value.trim();
+ $('pubHelp').textContent=!plan?'Review a final game to begin.':!ready?'Resolve the outstanding checks and review the game again.':coverageHint($('pubCoverage'),$('pubReason'),'Publish official scores');
+}
+$('pubCoverage').onchange=$('pubReason').oninput=updatePublication;
+const reset=()=>{plan=null;$('pubCoverage').checked=false;$('pubReason').value='';updatePublication();};
+reset();select.onchange=()=>{revision++;reset();out.textContent='Review the selected game.'};
 try{const games=await api('/api/scoreboard/'+y);for(const g of games.filter(g=>g.status==='final')){const o=document.createElement('option');o.value=g.game;o.textContent=g.game;select.append(o)}if(!select.options.length)out.textContent='No final games available.'}catch(e){out.textContent=e.message}
 let revision=0;
 function showReport(d,game){
@@ -661,10 +719,10 @@ $('pubPreview').onclick=async()=>{
   if(current!==revision||select.value!==game||$('year').value!==y||!box.isConnected)return;
   showReport(d,game);
   plan={...d,game};
-  submit.disabled=!d.ready;
+  updatePublication();
  }catch(e){if(current===revision)out.textContent=e.message}
 };
-submit.onclick=async()=>{if(!plan||plan.game!==select.value||$('year').value!==y||!$('pubCoverage').checked||!$('pubReason').value.trim()){alert('Review coverage and enter a reason before publishing.');return}if(!confirm('Publish official scores for '+plan.game+'?'))return;submit.disabled=true;try{const d=await api('/api/admin/game-publication',{season:y,game:plan.game,token:plan.token,confirmed:true,coverage_reviewed:true,reason:$('pubReason').value},adminKey);out.textContent=`Published ${d.records} records; ${d.changed} changed.`}catch(e){out.textContent=e.message+' — review again before retrying.'}finally{reset()}};
+submit.onclick=async()=>{if(!plan||plan.game!==select.value||$('year').value!==y||!$('pubCoverage').checked||!$('pubReason').value.trim()){alert('Review coverage and enter a reason before publishing.');return}if(!confirm('Publish official scores for '+plan.game+'?'))return;submit.disabled=true;$('pubCoverage').disabled=$('pubReason').disabled=true;try{const d=await api('/api/admin/game-publication',{season:y,game:plan.game,token:plan.token,confirmed:true,coverage_reviewed:true,reason:$('pubReason').value},adminKey);out.textContent=`Published ${d.records} records; ${d.changed} changed.`}catch(e){out.textContent=e.message+' — review again before retrying.'}finally{reset()}};
 };
 const identityPoolRenderBase=renderPoolDraft;
 renderPoolDraft=function(out,d){const existing=$('identityJobPanel');if(existing&&out.contains(existing))$('adminBody').append(existing);identityPoolRenderBase(out,d);const box=document.createElement('section');box.innerHTML='<h3>Provider identity review preview</h3><p>Read-only diagnostic. Results are not approved automatically.</p><label>Provider team IDs <input class="identity-teams"></label> <label>Manual game IDs (override) <input class="identity-games"></label> <label><input type="checkbox" class="identity-auto" checked> Automatically include completed playoff games</label> <button type="button">Start identity diagnostic</button>';out.append(box);box.id='identityJobAnchor';box.dataset.draftToken=d.draft_token;if(existing)box.append(existing);const button=box.querySelector('button');button.onclick=async()=>{button.disabled=true;try{await api('/api/admin/identity-job-start',{draft_token:d.draft_token,team_ids:box.querySelector('.identity-teams').value.split(',').map(x=>x.trim()).filter(Boolean),auto_games:box.querySelector('.identity-auto').checked,reference_games:box.querySelector('.identity-games').value.split(',').map(x=>x.trim()).filter(Boolean)},adminKey);await identityJobStatus()}catch(e){await identityJobStatus();alert('Unable to start diagnostic: '+e.message)}finally{button.disabled=false}}};
@@ -1133,7 +1191,25 @@ loadAdmin=async function(){await adminNavigationBase();const body=$('adminBody')
    }
   }
  }
- for(const category of ['Overview','Participants','Competition','Scoring & rules','Live statistics','Rehearsals','System & diagnostics','Other tools']){if(!groups.has(category))continue;const group=document.createElement('div');group.className='admin-tool-group';const label=document.createElement('strong');label.textContent=category;group.append(label);for(const [panel,heading] of groups.get(category)){const button=document.createElement('button');button.type='button';button.textContent=heading.textContent;button.addEventListener('click',()=>{panel.scrollIntoView({block:'start'});heading.tabIndex=-1;heading.focus({preventScroll:true});});group.append(button);}nav.append(group);}};
+ for(const category of ['Overview','Participants','Competition','Scoring & rules','Live statistics','Rehearsals','System & diagnostics','Other tools']){if(!groups.has(category))continue;const group=document.createElement('div');group.className='admin-tool-group';const label=document.createElement('strong');label.textContent=category;group.append(label);for(const [panel,heading] of groups.get(category)){const button=document.createElement('button');button.type='button';button.textContent=heading.textContent;button.addEventListener('click',()=>{panel.scrollIntoView({block:'start'});heading.tabIndex=-1;heading.focus({preventScroll:true});});group.append(button);}nav.append(group);}
+ const search=$('adminFind'),bar=$('adminSearch');
+ bar.hidden=!groups.size;
+ search.oninput=()=>{
+  const words=search.value.toLowerCase().trim().split(/\s+/);
+  let count=0;
+  for(const group of nav.children){
+   const category=group.querySelector('strong').textContent;
+   for(const button of group.querySelectorAll('button')){
+    const text=(category+' '+button.textContent).toLowerCase();
+    button.hidden=!words.every(word=>text.includes(word));
+    if(!button.hidden)count++;
+   }
+   group.hidden=!group.querySelector('button:not([hidden])');
+  }
+  bar.querySelector('small').textContent=!count?'No matching tools. Clear the search to see all tools.':search.value?count+' matching tools':'';
+ };
+ search.oninput();
+};
 document.addEventListener('click',e=>{for(const d of document.querySelectorAll('#nav details[open]'))if(!d.contains(e.target))d.open=false});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){for(const d of document.querySelectorAll('#nav details[open]')){const focused=d.contains(document.activeElement);d.open=false;if(focused)d.querySelector('summary').focus();}}});
 if(invitationMode){
