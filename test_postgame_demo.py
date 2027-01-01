@@ -36,3 +36,19 @@ def test_correction_after_publication_replaces_points(tmp_path):
         with pytest.raises(ValueError,match='Stale'):
             review_queue(store,YEAR,decision)
         assert [p['total'] for p in store.standings(YEAR)]==[13.75,11]
+
+
+def test_practice_preview_and_explicit_publication():
+    from postgame_demo import request
+    initial = request({})['plan']
+    assert not initial['ready']
+    impacts = initial['checks'][0]['disputes'][0]['impacts']
+    assert [(i['name'],float(i['weekly'])) for i in impacts] == [('Jo',-1.25),('Lee',-1)]
+    preview = request(dict(action='preview',choice='supplement'))
+    assert preview['plan']['ready'] and 'after' not in preview
+    data = dict(action='publish',choice='supplement',coverage=True,confirmed=True,reason='Gamebook')
+    for k in data:
+        if k != 'action':
+            with pytest.raises(ValueError):
+                request({field:v for field,v in data.items() if field!=k})
+    assert [p['total'] for p in request(data)['after']]==[13.75,11]

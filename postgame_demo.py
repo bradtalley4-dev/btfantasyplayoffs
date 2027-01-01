@@ -30,16 +30,30 @@ class PracticeFeed:
                      stats=dict(dict.fromkeys(BASE, 0), def_tackles_solo=4))]
 
 
-def run(choice=None):
+def request(data):
+    choice = data.get('choice')
+    if data.get('action') == 'publish':
+        if not choice or data.get('confirmed') is not True or data.get('coverage') is not True:
+            raise ValueError('Resolve the practice discrepancy and confirm coverage')
+        reason = data.get('reason')
+        if not isinstance(reason, str) or not 0 < len(reason.strip()) <= 1000:
+            raise ValueError('Enter a practice review reason')
+        return run(choice, reason=reason)
+    if data.get('action') not in (None, 'preview'):
+        raise ValueError('Unknown rehearsal action')
+    return run(choice, preview=True)
+
+
+def run(choice=None, *, preview=False, reason=None):
     if choice not in (None,'live','supplement'):
         raise ValueError('Choose one of the practice sources')
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)/'practice.db'
         with closing_store(LifecycleStore(path)) as store:
-            return replay(store, path, choice)
+            return replay(store, path, choice, preview=preview, reason=reason)
 
 
-def replay(store, path, choice):
+def replay(store, path, choice, *, preview=False, reason=None):
     fixture(store, alternate_defense=True)
     save(store,YEAR,dict(game=GAME, round='WC', away='BAL', home='BUF',
                          status='final', away_score=17, home_score=21))
@@ -66,16 +80,20 @@ def replay(store, path, choice):
     item=next(i for i in queue['items'] if i['category']==TACKLES)
     with closing(ReviewStore(path)) as review:
         snapshot=review.get(YEAR,GAME,PLAYER)
-    report=dict(dispute=item['dispute'], forced=snapshot['values'][FORCED], changed=changed,
-                repeated=repeated, blocked=not inspect(store,YEAR,GAME)['ready'], official=False)
+    initial=inspect(store,YEAR,GAME)
+    report=dict(plan=initial,dispute=item['dispute'], forced=snapshot['values'][FORCED], changed=changed,
+                repeated=repeated, blocked=not initial['ready'], official=False)
     if choice is None:
         return report
     review_queue(store,YEAR,dict(item=item,action=choice,confirmed=True))
+    report['plan']=inspect(store,YEAR,GAME)
     report['before']=store.standings(YEAR)
+    if preview:
+        return report
     def commit():
         plan=inspect(store,YEAR,GAME)
         return publish(store,YEAR,GAME,plan['token'],confirmed=True,coverage_reviewed=True,
-                       reason='Isolated rehearsal with one fictional stat line')['changed']
+                       reason=reason or 'Isolated rehearsal with one fictional stat line')['changed']
     report['published']=commit()
     report['after']=store.standings(YEAR)
     report['repeat_publication']=commit()

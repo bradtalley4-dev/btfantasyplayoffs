@@ -171,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
       if self.path=='/api/admin/postgame-rehearsal':
        if DEMO: raise PermissionError('Staging website required')
        import postgame_demo
-       report=postgame_demo.run(d.get('choice'))
+       report=postgame_demo.request(d)
       elif self.path=='/api/admin/commissioner-rehearsal':
        if DEMO: raise PermissionError('Staging website required')
        import commissioner_rehearsal
