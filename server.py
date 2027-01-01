@@ -214,6 +214,12 @@ class Handler(BaseHTTPRequestHandler):
     from live_sample import discover
     recorder=Recorder(DB)
     action=d.get('action')
+    if action=='recheck' and type(d.get('id')) is int:
+     from rehearsal_verify import recheck
+     if not DIAGNOSTIC_LOCK.acquire(blocking=False): raise ValueError('Another diagnostic is running')
+     try: self.reply(200,recheck(recorder,d['id']))
+     finally: DIAGNOSTIC_LOCK.release()
+     return
     if action=='forced' and type(d.get('id')) is int:
      from forced_audit import check_game
      from bdl_adapter import Client as StatsClient

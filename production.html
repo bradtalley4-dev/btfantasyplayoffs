@@ -911,7 +911,41 @@ loadAdmin=async function(){
  function reset(){select.length=1;start.disabled=true}
  year.oninput=week.oninput=reset;
  select.onchange=()=>start.disabled=busy||running||!select.value;
- async function request(action,id){
+ function comparison(r,fresh){
+  const detail=document.createElement('details'), summary=document.createElement('summary');
+  detail.open=fresh;
+  summary.textContent=(fresh?'Fresh comparison':'Saved comparison')+' · '+stamp(r.observed)+' · '+r.matched+' player matches';
+  detail.append(summary);
+  function group(title,columns,rows){
+   if(!rows.length)return;
+   const heading=document.createElement('h4');
+   heading.textContent=title+' ('+rows.length+')';
+   detail.append(heading);
+   detail.insertAdjacentHTML('beforeend',table(columns,rows.map(row=>row.map(v=>esc(v??'—')))));
+  }
+  const note=document.createElement('p');
+  note.textContent='BALLDONTLIE snapshot '+stamp(r.sample)+' · '+r.live_records+' provider records · '+r.records+' nflverse records · '+r.compared+' comparable values · '+r.forces+' forced fumbles reported · '+r.missing+' forced-fumble values unavailable. A dash means unavailable. No scores or identities changed.';
+  detail.append(note);
+  const stats=(title,items)=>group(title,['Player','Statistic','BALLDONTLIE','nflverse'],items.map(x=>[x.team+' · '+x.player,statLabel(x.field),x.live,x.reference]));
+  if(!r.identities){
+   stats('Earlier Report · May Include Name Differences',r.differences);
+   return detail;
+  }
+  const disagreements=r.differences.filter(x=>x.live!=null&&x.reference!=null);
+  const absent=r.differences.filter(x=>x.live==null||x.reference==null);
+  const pending=absent.filter(x=>x.field==='def_fumbles_forced'&&x.live==null);
+  summary.textContent+=' · '+disagreements.length+' stat disagreements · '+(r.identities.length+r.live_only.length)+' identity reviews';
+  stats('Stat Disagreements',disagreements);
+  stats('Postgame Forced Fumbles',pending);
+  stats('Other Missing Values',absent.filter(x=>!pending.includes(x)));
+  const idRows=r.identities.map(x=>[x.team,x.provider_name,x.reference_name,
+   x.provider_id?'Possible match · Review required':'No unique match',
+   x.evidence.map(e=>statLabel(e.field)+' '+(e.live??'—')+' / '+(e.reference??'—')).join(' · ')||'—']);
+  for(const p of r.live_only)idRows.push([p.team,p.player,null,'Provider only',null]);
+  group('Identity Review',['Team','BALLDONTLIE','nflverse','Status','Nonzero Stats (Live / Reference)'],idRows);
+  return detail;
+ }
+ async function request(action,id,output){
   if(busy||!panel.isConnected||!adminKey||page!=='Commissioner')return;
   busy=true;
   for(const el of panel.querySelectorAll('input,button,select'))el.disabled=true;
@@ -930,6 +964,11 @@ loadAdmin=async function(){
     return;
    }
    const data=await api(path,body,adminKey);
+   if(action==='recheck'){
+    output.replaceChildren(data.records?comparison(data,true):document.createTextNode(data.state));
+    status.textContent='Recheck complete. Original report preserved.';
+    return;
+   }
    if(action==='forced'){
     const ref=data.reference;
     status.innerHTML='<strong>'+esc(data.teams.join(' @ '))+' · Fresh postgame check</strong>'+forceSummary(data)+
@@ -965,16 +1004,12 @@ loadAdmin=async function(){
        (v.first?' · First observed '+stamp(v.first)+' ('+Math.round((v.first-s.final_at)/60)+' min after Final)':'');
     }
     row.append(line);
-    if(v?.report){
-     const r=v.report, detail=document.createElement('details');
-     const summary=document.createElement('summary');
-     summary.textContent='Last available comparison · '+stamp(r.observed)+' · '+r.matched+' player matches · '+r.differences.length+' differences';
-     detail.append(summary);
-     const note=document.createElement('p');
-     note.textContent=r.records+' nflverse records · '+r.live_records+' provider records · '+r.compared+' comparable values · '+r.forces+' reported forced fumbles · '+r.missing+' missing forced-fumble values. Matches use unique names within each team. Only differences involving a nonzero value on an nflverse row are listed. A dash means unavailable. No scores published.';
-     detail.append(note);
-     if(r.differences.length)detail.insertAdjacentHTML('beforeend',table(['Player','Statistic','Provider','nflverse'],r.differences.map(x=>[esc(x.team+' · '+x.player),esc(statLabel(x.field)),esc(x.live??'—'),esc(x.reference??'—')])));
-     row.append(detail);
+    if(v?.report)row.append(comparison(v.report,false));
+    if(s.final_at&&['complete','stopped'].includes(s.state)){
+     const check=document.createElement('button'), output=document.createElement('div');
+     check.textContent='Recheck Against nflverse';
+     check.onclick=()=>request('recheck',s.id,output);
+     row.append(check,output);
     }
     const save=document.createElement('button');
     save.textContent='Download JSON';

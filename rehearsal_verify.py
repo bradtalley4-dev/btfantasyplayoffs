@@ -11,6 +11,7 @@ from pathlib import Path
 from identity import canonical
 from provider_diagnostic import number
 from provider_workflow import suffix_key
+from reliability import alias_suggestions
 from scoring import BASE, FORCED
 from stat_controls import RECOVERY, recovery
 from updates import HTTPSProvider
@@ -40,17 +41,38 @@ def compare(job, players, source=None):
     if {canonical(r['team']) for r in rows}!=set(teams):
         return dict(state='Waiting for both teams')
     index = defaultdict(list)
-    for p in players.values():
-        index[canonical(p['team']),suffix_key(p['name'])].append(p)
+    for pid,p in players.items():
+        index[canonical(p['team']),suffix_key(p['name'])].append(pid)
     names = Counter((canonical(r['team']),suffix_key(r['player_display_name'])) for r in rows)
     matched = compared = missing = forces = 0
-    differences = []
+    # Check surname uniqueness against the entire game, including exact matches.
+    game_id = rows[0]['game_id']
+    live_rows = [dict(game_id=game_id, team=p['team'], player=p['name'], player_id=pid)
+                 for pid,p in players.items()]
+    refs = [dict(game=game_id, team=r['team'], player=r['player_display_name'],
+                 reference_id=r['player_id']) for r in rows]
+    aliases = {a['reference_id']:a for a in alias_suggestions(live_rows,refs,{game_id:game_id},{})
+               if suffix_key(a['provider_name'])[:1] == suffix_key(a['reference_name'])[:1]}
+    differences, identities = [], []
+    used = set()
     for r in rows:
         k = canonical(r['team']),suffix_key(r['player_display_name'])
         candidates = index.get(k,[])
         unique = bool(k[1]) and len(candidates)==names[k]==1
         matched += unique
-        values = candidates[0]['values'] if unique else {}
+        alias = aliases.get(r['player_id']) if not candidates and names[k] == 1 else None
+        if alias and (k[0],suffix_key(alias['provider_name'])) in names:
+            alias = None
+        pid = candidates[0] if unique else alias['provider_id'] if alias else None
+        if pid is not None:
+            used.add(pid)
+        values = players[pid]['values'] if pid is not None else {}
+        if not unique:
+            issue = dict(team=r['team'], reference_name=r['player_display_name'],
+                         reference_id=r['player_id'], provider_id=pid,
+                         provider_name=alias['provider_name'] if alias else None,
+                         evidence=[])
+            identities.append(issue)
         for field in (*BASE,FORCED):
             ref = recovery(r) if field==RECOVERY else number(r.get(field))
             live = number(values.get(field))
@@ -59,6 +81,12 @@ def compare(job, players, source=None):
                     raise ValueError('Invalid forced fumbles')
                 missing += ref is None
                 forces += int(ref or 0)
+            if not unique:
+                if live or ref:
+                    issue['evidence'].append(dict(field=field,
+                        live=str(live) if live is not None else None,
+                        reference=str(ref) if ref is not None else None))
+                continue
             if live is not None and ref is not None:
                 compared += 1
             if live!=ref and (live or ref):
@@ -66,6 +94,8 @@ def compare(job, players, source=None):
                                         live=str(live) if live is not None else None,
                                         reference=str(ref) if ref is not None else None))
     return dict(state='Comparison available' if compared else 'Reference only',records=len(rows),
+                identities=identities,
+                live_only=[p for p in live_rows if p['player_id'] not in used],
                 matched=matched,live_records=len(players),compared=compared,missing=missing,
                 forces=forces,differences=differences)
 
@@ -121,3 +151,22 @@ def loop(recorder,stop):
         except Exception:
             logging.warning('Rehearsal verification unavailable')
         stop.wait(30)
+
+
+def recheck(recorder, sid, source=None):
+    # Use a fixed postgame sample. Don't overwrite the original observations.
+    if not recorder.path.exists():
+        raise ValueError('No saved rehearsal')
+    with recorder.connection() as db:
+        job = db.execute("SELECT * FROM session WHERE id=? AND state IN ('complete','stopped') AND final_at IS NOT NULL", (sid,)).fetchone()
+        if not job:
+            raise ValueError('Choose a finished rehearsal with a final score')
+        sample = db.execute('SELECT at,payload FROM sample WHERE session=? AND records>0 AND at>=? ORDER BY at DESC LIMIT 1',
+                            (sid,job['final_at'])).fetchone()
+    if not sample:
+        raise ValueError('No saved postgame player data')
+    try:
+        result = compare(job,json.loads(zlib.decompress(sample['payload']))['players'],source)
+    except Exception:
+        raise ValueError('Could not retrieve or validate the weekly nflverse file') from None
+    return dict(result, sample=sample['at'], observed=int(time.time()))

@@ -237,3 +237,49 @@ def test_staging_postgame_checks(setup,tmp_path,monkeypatch):
     clock.now+=900
     rv.check(rec,source)
     assert rec.status()[0]['verification']==after and not db.exists()
+
+
+def test_recheck_preserves_stopped_session(setup,tmp_path):
+    from rehearsal_verify import recheck
+    from updates import FileProvider
+    db,clock,feed=setup
+    rec=rehearsal.Recorder(db)
+    rec.start(2025,17,'42')
+    with pytest.raises(ValueError):
+        recheck(rec,1)
+    feed.status='Final/OT'
+    rec.tick()
+    rec.stop(1)
+    before=rec.status()
+    path=tmp_path/'post.csv'
+    path.write_text('season,season_type,week,game_id,team,player_id,player_display_name,def_fumbles_forced,passing_yards\n'
+                    '2025,REG,17,2025_17_DEN_BUF,DEN,a,Test,1,12\n'
+                    '2025,REG,17,2025_17_DEN_BUF,BUF,b,Other,0,0\n')
+    report=recheck(rec,1,FileProvider(path))
+    assert report['matched']==1 and len(report['identities'])==1
+    assert {d['field'] for d in report['differences'] if d['reference'] is not None}=={'passing_yards','def_fumbles_forced'}
+    assert [d['field'] for d in report['differences'] if d['reference'] is None]==['def_tackles_solo']
+    assert rec.status()==before and not db.exists()
+
+
+def test_name_variants_require_review(tmp_path):
+    from rehearsal_verify import compare
+    from updates import FileProvider
+    path=tmp_path/'post.csv'
+    path.write_text('season,season_type,week,game_id,team,player_id,player_display_name,def_fumbles_forced,receptions\n'
+                    '2026,REG,17,g_BAL_CIN,BAL,00-1,Matthew Hibner,0,3\n'
+                    '2026,REG,17,g_BAL_CIN,CIN,00-2,Tedarrell Slaton,0,0\n')
+    players={'1':dict(name='Matt Hibner',team='BAL',values={'receptions':3}),
+             '2':dict(name='T.J. Slaton Jr.',team='CIN',values={})}
+    def run():
+        return compare(dict(year=2026,week=17,game=json.dumps(dict(away='BAL',home='CIN'))),
+                       players,FileProvider(path))
+    result=run()
+    assert not result['differences'] and not result['matched']
+    assert [i['provider_id'] for i in result['identities']]==['1','2']
+    assert result['identities'][0]['evidence'][0]['live']=='3'
+    players['3']=dict(name='Mark Hibner',team='BAL',values={})
+    players['2']['team']='BAL'
+    result=run()
+    assert all(i['provider_id'] is None for i in result['identities'])
+    assert len(result['live_only'])==3
