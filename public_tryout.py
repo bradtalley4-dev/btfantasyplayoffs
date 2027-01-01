@@ -1,4 +1,5 @@
 """Public, read-only roster exercise. Never connect to the competition database."""
+from practice_field import current_roster
 import gzip
 import json
 import logging
@@ -25,18 +26,18 @@ def page():
 
 
 class RosterCache:
-    """One historical import per process. Back off after a failed import."""
+    """Refresh on demand, retaining the last valid current-season snapshot during retries."""
     def __init__(self):
         self.lock = Lock()
         self.players = None
-        self.weekly = None
+        self.weekly = self.snapshot = None
         self.loading = False
         self.retry = 0
 
     def load(self):
         try:
-            from league import historical_research
-            rows = historical_research()['players']
+            report = current_roster()
+            rows = report.pop('players')
             if len({row['team'] for row in rows}) != 14:
                 raise ValueError('Incomplete playoff field')
             public = [{k:p[k] for k in FIELDS if k in p} for p in rows]
@@ -48,6 +49,8 @@ class RosterCache:
                 details[row['id']] = dict(weekly=weeks,weights=row.get('weights',{}),
                                           reference_games=row.get('reference_games',0))
             weekly = gzip.compress(json.dumps(details,separators=(',',':')).encode(),compresslevel=4)
+            snapshot = gzip.compress(json.dumps(dict(report,players=public,weekly=details),
+                                                separators=(',',':'),allow_nan=False).encode(),compresslevel=4)
         except Exception:
             logging.exception('Practice roster unavailable')
             with self.lock:
@@ -55,20 +58,22 @@ class RosterCache:
                 self.loading = False
         else:
             with self.lock:
+                self.snapshot = snapshot
+                self.retry = time.monotonic()+1800
                 self.weekly = weekly
                 self.players = public
                 self.loading = False
 
-    def get(self):
+    def get(self, kind='players'):
         with self.lock:
-            if self.players is not None:
-                return 200,self.players
-            if self.retry > time.monotonic():
-                return 503,{'error':'Practice roster unavailable'}
-            if not self.loading:
+            if not self.loading and time.monotonic() >= self.retry:
                 self.loading = True
                 Thread(target=self.load,daemon=True).start()
-            return 202,{'loading':True}
+            if self.loading:
+                return 202,{'loading':True}
+            if self.players is not None:
+                return 200,{'players':self.players,'weekly':self.weekly,'snapshot':self.snapshot}[kind]
+            return 503,{'error':'Practice roster unavailable'}
 
 
 roster = RosterCache()

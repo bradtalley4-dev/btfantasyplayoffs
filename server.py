@@ -100,13 +100,14 @@ class Handler(BaseHTTPRequestHandler):
   if (not post and not DEMO and os.getenv('BT_MODE','staging')=='staging'
       and self.path.partition('?')[0] in ('/try','/try/','/try/players','/try/weekly')):
    import public_tryout
-   if self.path.partition('?')[0]=='/try/weekly':
-    code,data=public_tryout.roster.get()
+   if self.path.partition('?')[0]=='/try/weekly' or self.path=='/try/players?full=1':
+    code,data=public_tryout.roster.get('snapshot' if self.path=='/try/players?full=1' else 'weekly')
     if code!=200:
      self.reply(code,data)
      return
-    b=public_tryout.roster.weekly
+    b=data
     self.send_response(200)
+    self.send_header('Cache-Control','no-store')
     self.send_header('Content-Type','application/json')
     self.send_header('Content-Encoding','gzip')
     self.send_header('Content-Length',str(len(b)))

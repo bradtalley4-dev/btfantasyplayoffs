@@ -15,10 +15,12 @@
 <header><div class="brand">BT’S FANTASY PLAYOFFS 2027<small>THE ULTIMATE POSTSEASON CHALLENGE</small></div></header>
 <main id="sample">
 <h1>Try the Roster Builder</h1>
-<div class="note"><strong>Practice Only · 2025 playoff teams</strong><br>Try last year’s players with this year’s scoring. Your picks stay on this page and disappear when you reload. You’ll get a separate private link for your official entry.</div>
-<p>Pick two Super Bowl teams, four Power Players and 28 standard players. The 32-player tracker excludes your two team predictions. Player statuses are historical. An asterisk marks incomplete stats.</p>
+<div class="note"><strong>Practice Only · If the Playoffs Started Today</strong><br>Try the current 2026 playoff picture with seven teams from each conference. The field can change. Your picks stay on this page and disappear when you reload. You’ll get a separate private link for your official entry.</div>
+<div id="field" hidden class="panel"><h2>Projected Playoff Teams</h2>
+<p id="afc"></p><p id="nfc"></p><small id="asOf"></small></div>
+<p>Pick two Super Bowl teams, four Power Players and 28 standard players. The 32-player tracker excludes your two team predictions. Roster statuses may change before kickoff. An asterisk marks incomplete stats.</p>
 <input type="hidden" id="year" value="2026">
-<div id="builder"><p role="status">Loading the 2025 playoff roster…</p></div>
+<div id="builder"><p role="status">Loading 2026 playoff contenders and scores…</p></div>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -28,11 +30,6 @@ const POOLS={},yearKey='2026';
 const sum=values=>values.reduce((a,b)=>a+b,0);
 let picks,weekly;
 function weeklyScores(){
- if(!weekly)weekly=fetch('/try/weekly',{credentials:'omit'}).then(res=>{
-  if(res.status!==200)throw Error('Weekly scores unavailable');
-  return res.json();
- }).then(data=>POOLS[yearKey].map(p=>researchRow({...p,...data[p.id],historical:true})))
- .catch(error=>{weekly=null;throw error});
  return weekly;
 }
 function draft(){return picks}
@@ -61,10 +58,20 @@ function review(){
 /* SHARED_ROSTER */
 async function loadPlayers(){
  try{
-  const res=await fetch('/try/players',{credentials:'omit'});
+  const res=await fetch('/try/players?full=1',{credentials:'omit'});
   if(res.status===202){setTimeout(loadPlayers,2500);return}
   if(!res.ok)throw Error();
-  POOLS[yearKey]=await res.json();
+  const data=await res.json();
+  POOLS[yearKey]=data.players;
+  weekly=data.players.map(p=>researchRow({...p,...data.weekly[p.id],practiceSeason:yearKey}));
+  const teams=[...new Set(POOLS[yearKey].map(p=>p.team))].sort();
+  for(const c of ['AFC','NFC']){
+   $(c.toLowerCase()).textContent=c+' · '+teams.filter(t=>conf(t)===c).join(' · ');
+  }
+  $('field').hidden=false;
+  $('asOf').textContent='ESPN standings checked '+new Date(data.checked*1000).toLocaleString()+
+   ' · nflverse rosters from Week '+data.roster_week+' · Latest stats from Week '+data.stats_week+
+   '. Updates are checked every 30 minutes when the page is visited.';
   resetRoster();
  }catch{
   $('builder').innerHTML='<p role="alert">The practice roster is temporarily unavailable. Please try again in a minute.</p><button onclick="location.reload()">Retry</button>';

@@ -4,9 +4,8 @@ import gzip
 import json
 import threading
 
-import league
+from test_practice_field import fixture
 import public_tryout
-from test_entry_rehearsal import pool
 
 
 def test_public_practice_boundary(monkeypatch,tmp_path):
@@ -18,7 +17,7 @@ def test_public_practice_boundary(monkeypatch,tmp_path):
     monkeypatch.setattr(server,'STAGING','test-secret')
     monkeypatch.setattr(server,'DEMO',False)
     monkeypatch.setattr(server,'LIMITER',server.RateLimiter())
-    monkeypatch.setattr(league,'historical_pool',lambda:dict(pool(),excluded_players=[],warnings=[]))
+    monkeypatch.setattr(public_tryout,"current_roster",lambda:fixture(tmp_path))
     cache=public_tryout.RosterCache()
     cache.load()
     monkeypatch.setattr(public_tryout,'roster',cache)
@@ -35,6 +34,10 @@ def test_public_practice_boundary(monkeypatch,tmp_path):
         try:
             code,html=request('/try?source=jan5')
             assert code==200 and 'rosterFields' in html
+            code,body=request("/try/players?full=1")
+            snapshot=json.loads(body)
+            assert code==200 and snapshot["stats_week"]==17 and len(snapshot["players"])==98
+            assert snapshot["weekly"]["BUFRB"]["weekly"][0]["points"]==10
             for private in ('/api/', 'adminKey', 'inviteToken','submitOfficial','exportEntry','localStorage'):
                 assert private not in html
             code,body=request('/try/players')
@@ -58,3 +61,16 @@ def test_public_practice_boundary(monkeypatch,tmp_path):
             assert not path.exists()
         finally:
             http.shutdown()
+
+
+def test_refresh_failure_retains_previous_snapshot(monkeypatch,tmp_path):
+    monkeypatch.setattr(public_tryout,'current_roster',lambda:fixture(tmp_path))
+    cache=public_tryout.RosterCache()
+    cache.load()
+    code,saved=cache.get('snapshot')
+    assert code==200
+    def unavailable():
+        raise OSError('Offline')
+    monkeypatch.setattr(public_tryout,'current_roster',unavailable)
+    cache.load()
+    assert cache.get('snapshot')==(200,saved)

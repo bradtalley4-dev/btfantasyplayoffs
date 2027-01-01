@@ -36,7 +36,7 @@ function profile(players){
  players.map(p=>{
   const peak=Math.max(1,...p.weeks.map(w=>Math.abs(w.points)));
   return `<h3>${esc(p.name)} · ${esc(p.team)} · ${esc((p.positions||[p.pos]).join('/'))}${badge(p)}</h3>
-   ${p.historical?'<p>2025 regular season · 2026 scoring</p>':`<p>Availability updated ${leagueTime(p.status_at)} · Stats imported ${leagueTime(p.research_at)}</p>`}`+
+   ${p.practiceSeason?'<p>'+esc(p.practiceSeason)+' regular season · 2026 scoring</p>':`<p>Availability updated ${leagueTime(p.status_at)} · Stats imported ${leagueTime(p.research_at)}</p>`}`+
    (p.injury_source?'<p><strong>BALLDONTLIE · '+leagueTime(p.status_at)+'</strong> '+esc(p.injury_comment||'')+'</p>':'')+
    (p.weeks.length?'<div class="league-chart" aria-hidden="true">'+p.weeks.map(w=>
     `<div title="${scoreText(w.points)}" style="height:${Math.max(1,100*Math.abs(w.points)/peak)}%;background:${w.points<0?'#b21c2d':'#275481'}"><small>${esc(w.week)}</small></div>`).join('')+'</div>'+
