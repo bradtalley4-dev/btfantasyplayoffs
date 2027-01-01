@@ -601,12 +601,67 @@ loadAdmin=async function(){await liveAdminBase();if(page!=='Commissioner'||!admi
  if(r.error)out.append(document.createTextNode(' · Error: '+r.error));if(r.games)out.insertAdjacentHTML('beforeend',table(['Game','Result','Matched','Unresolved'],r.games.map(g=>[esc(g.game),esc(g.ok?'Retrieved':g.error),esc(g.matched??'—'),esc(g.unresolved??'—')])))};const act=async(run)=>{const b=$('liveRun'),c=$('liveCheck');b.disabled=c.disabled=true;try{if(run){$('liveResult').textContent='Refreshing…';const d=await api('/api/admin/refresh-live',{season:$('year').value},adminKey);if(d.busy){$('liveResult').textContent='Another refresh is running.';return}}await check();await loadReview()}catch(e){$('liveResult').textContent=e.message}finally{b.disabled=c.disabled=false}}; $('liveCheck').onclick=()=>act(false);$('liveRun').onclick=()=>act(true);await act(false)};
 const publicationAdminBase=loadAdmin;
 loadAdmin=async function(){await publicationAdminBase();if(page!=='Commissioner'||!adminKey||!$('adminBody')||$('gamePublicationPanel'))return;
-const box=document.createElement('div');box.id='gamePublicationPanel';box.className='panel';box.innerHTML='<h2>Official game scoring publication</h2><p>Review final-game coverage before publishing. Missing records are not automatically zero.</p><label>Final game <select id="pubGame"></select></label> <button id="pubPreview">Review publication</button><pre id="pubReport" style="white-space:pre-wrap"></pre><label><input type="checkbox" id="pubCoverage"> I independently reviewed coverage, including absent players and corrections.</label><br><label>Review reason <input id="pubReason" maxlength="1000"></label> <button id="pubSubmit" disabled>Publish official scores</button>'; $('adminBody').append(box);
+const box=document.createElement('div');box.id='gamePublicationPanel';box.className='panel';box.innerHTML='<h2>Official game scoring publication</h2><p>Review final-game coverage before publishing. Missing records are not automatically zero.</p><label>Final game <select id="pubGame"></select></label> <button id="pubPreview">Review publication</button><div id="pubReport" aria-live="polite"></div><label><input type="checkbox" id="pubCoverage"> I independently reviewed coverage, including absent players and corrections.</label><br><label>Review reason <input id="pubReason" maxlength="1000"></label> <button id="pubSubmit" disabled>Publish official scores</button>'; $('adminBody').append(box);
 const y=$('year').value, out=$('pubReport'), select=$('pubGame'), submit=$('pubSubmit');let plan=null;
-const reset=()=>{plan=null;submit.disabled=true;$('pubCoverage').checked=false;$('pubReason').value='';};select.onchange=()=>{reset();out.textContent='Review the selected game.'};
+const reset=()=>{plan=null;submit.disabled=true;$('pubCoverage').checked=false;$('pubReason').value='';};select.onchange=()=>{revision++;reset();out.textContent='Review the selected game.'};
 try{const games=await api('/api/scoreboard/'+y);for(const g of games.filter(g=>g.status==='final')){const o=document.createElement('option');o.value=g.game;o.textContent=g.game;select.append(o)}if(!select.options.length)out.textContent='No final games available.'}catch(e){out.textContent=e.message}
-$('pubPreview').onclick=async()=>{reset();const game=select.value;if(!game)return;try{const d=await api('/api/admin/game-publication-preview',{season:y,game},adminKey);if(select.value!==game||$('year').value!==y)return;plan={...d,game};out.textContent=`Reviewed records: ${d.records}\nOutstanding coverage warnings: ${d.warnings.length} (see Statistics review)\nBlocked: ${d.blocked.join(', ')||'None'}\nAbsent players (${d.selected_absent_count??0} selected): ${d.absent_details?.map(p=>`${p.name} (${p.team}, ${p.position}) — ${p.entries_affected} entries${p.previously_published?'; prior score retained':''}`).join('\n')||'None'}\nIndependent coverage not verified by system.`;submit.disabled=!d.ready}catch(e){out.textContent=e.message}};
-submit.onclick=async()=>{if(!plan||plan.game!==select.value||$('year').value!==y||!$('pubCoverage').checked||!$('pubReason').value.trim()){out.textContent='Review coverage and enter a reason before publishing.';return}if(!confirm('Publish official scores for '+plan.game+'?'))return;submit.disabled=true;try{const d=await api('/api/admin/game-publication',{season:y,game:plan.game,token:plan.token,confirmed:true,coverage_reviewed:true,reason:$('pubReason').value},adminKey);out.textContent=`Published ${d.records} records; ${d.changed} changed.`}catch(e){out.textContent=e.message+' — review again before retrying.'}finally{reset()}};
+let revision=0;
+function showReport(d,game){
+ const checks=d.checks, identities=d.warnings.filter(w=>w.kind==='Unmatched scoring record');
+ const disputes=checks.flatMap(p=>p.disputes.map(x=>({...x,player:p})));
+ const names=entries=>entries.map(e=>esc(e.name)+(e.power?' (Power)':'')).join(', ')||'No entries';
+ const signed=n=>Number(n)>0?'+'+fmt(n):fmt(n);
+ const heading=p=>esc(p.team+' · '+p.name);
+ const open=(term,label)=>'<button type="button" data-review="'+esc(term)+'">'+label+'</button>';
+ let html='<h3>'+esc(game)+' · '+(d.ready?'Ready for Coverage Confirmation':'Publication Blocked')+'</h3>'+
+  '<p>'+d.records+' reviewed records · '+disputes.length+(disputes.length===1?' stat disagreement · ':' stat disagreements · ')+identities.length+' unmatched scoring records · '+d.selected_absent_count+' selected players without records</p>';
+ if(!d.records&&!checks.length)html+='<p>No complete records yet. Check the postgame refresh.</p>';
+ if(disputes.length){
+  html+='<h4>Stat Disagreements</h4><p>Changes below show what happens if you use the independent count in place of the live count. Weekly points include Power boosts. Overall points also include applicable Super Bowl bonuses.</p>';
+  for(const x of disputes){
+   html+='<div><strong>'+heading(x.player)+' · '+esc(scoringLabel(x.field))+'</strong><p>Live '+esc(x.live)+' · Independent '+esc(x.independent)+'</p>';
+   html+=x.impacts.length?table(['Participant','Pick','Weekly Change','Overall Change'],x.impacts.map(e=>[esc(e.name),(e.power?'Power':'Standard')+(e.bonus?' + prediction':''),signed(e.weekly),signed(e.overall)])):'<p>No entries affected.</p>';
+   html+=open(x.player.name+' '+game,'Review Player')+'</div>';
+  }
+ }
+ const pending=checks.filter(p=>p.pending.length);
+ if(pending.length)html+='<h4>Other Player Checks</h4>'+table(['Player','Verify','Affected Entries'],pending.map(p=>[heading(p),p.pending.map(k=>esc(scoringLabel(k))).join(', '),names(p.entries)]));
+ if(identities.length)html+='<h4>Identity Review</h4><p>Verify the provider ID and refresh the game before assessing points.</p>'+table(['Team','Player','Provider ID','Reported Stats'],identities.map(w=>[esc(w.team),esc(w.name),esc(w.id),Object.entries(w.stats).map(([k,v])=>esc(scoringLabel(k)+' '+v)).join(', ')]));
+ if(identities.length&&$('identityJobPanel'))html+='<button type="button" data-identities>Open Identity Diagnostics</button>';
+ for(const w of d.warnings)if(!identities.includes(w))html+='<p>'+esc(w.kind)+(w.category?' · '+esc(scoringLabel(w.category)):'')+'</p>';
+ if(d.absent_details.length){
+  const absent=[...d.absent_details].sort((a,b)=>b.entries_affected-a.entries_affected);
+  html+='<details '+(d.selected_absent_count?'open':'')+'><summary>Missing Player Records ('+absent.length+')</summary>'+table(['Player','Affected Entries','Prior Score'],absent.map(p=>[heading(p),names(p.entries),p.previously_published?'Retained':'—']))+'</details>';
+ }
+ html+='<p>Confirm missing records against the gamebook. Refresh this preview after corrections.</p>'+open(game,'Review Game Statistics');
+ out.innerHTML=html;
+ const jump=out.querySelector('[data-identities]');
+ if(jump)jump.onclick=()=>{reset();$('identityJobPanel').scrollIntoView()};
+ for(const b of out.querySelectorAll('[data-review]'))b.onclick=async()=>{
+  const panel=$('statReview');
+  if(!panel)return;
+  panel.querySelector('select').value='pending';
+  panel.querySelector('input').value=b.dataset.review;
+  reset();
+  out.textContent='Review publication again after checking statistics.';
+  panel.scrollIntoView();
+  await loadReview();
+ };
+}
+$('pubPreview').onclick=async()=>{
+ reset();
+ const game=select.value, current=++revision;
+ if(!game)return;
+ out.textContent='Checking game…';
+ try{
+  const d=await api('/api/admin/game-publication-preview',{season:y,game},adminKey);
+  if(current!==revision||select.value!==game||$('year').value!==y||!box.isConnected)return;
+  showReport(d,game);
+  plan={...d,game};
+  submit.disabled=!d.ready;
+ }catch(e){if(current===revision)out.textContent=e.message}
+};
+submit.onclick=async()=>{if(!plan||plan.game!==select.value||$('year').value!==y||!$('pubCoverage').checked||!$('pubReason').value.trim()){alert('Review coverage and enter a reason before publishing.');return}if(!confirm('Publish official scores for '+plan.game+'?'))return;submit.disabled=true;try{const d=await api('/api/admin/game-publication',{season:y,game:plan.game,token:plan.token,confirmed:true,coverage_reviewed:true,reason:$('pubReason').value},adminKey);out.textContent=`Published ${d.records} records; ${d.changed} changed.`}catch(e){out.textContent=e.message+' — review again before retrying.'}finally{reset()}};
 };
 const identityPoolRenderBase=renderPoolDraft;
 renderPoolDraft=function(out,d){const existing=$('identityJobPanel');if(existing&&out.contains(existing))$('adminBody').append(existing);identityPoolRenderBase(out,d);const box=document.createElement('section');box.innerHTML='<h3>Provider identity review preview</h3><p>Read-only diagnostic. Results are not approved automatically.</p><label>Provider team IDs <input class="identity-teams"></label> <label>Manual game IDs (override) <input class="identity-games"></label> <label><input type="checkbox" class="identity-auto" checked> Automatically include completed playoff games</label> <button type="button">Start identity diagnostic</button>';out.append(box);box.id='identityJobAnchor';box.dataset.draftToken=d.draft_token;if(existing)box.append(existing);const button=box.querySelector('button');button.onclick=async()=>{button.disabled=true;try{await api('/api/admin/identity-job-start',{draft_token:d.draft_token,team_ids:box.querySelector('.identity-teams').value.split(',').map(x=>x.trim()).filter(Boolean),auto_games:box.querySelector('.identity-auto').checked,reference_games:box.querySelector('.identity-games').value.split(',').map(x=>x.trim()).filter(Boolean)},adminKey);await identityJobStatus()}catch(e){await identityJobStatus();alert('Unable to start diagnostic: '+e.message)}finally{button.disabled=false}}};
@@ -704,7 +759,7 @@ async function loadReview(change={}) {
     const notes=Object.entries({...i.signals,...i.dispute}).map(([k,v])=>statLabel(k)+' '+v);
     if(i.related_touchdown)notes.unshift('Possible overlap with '+statLabel(i.related_touchdown)+'. Verify both totals before counting separate plays.');
     if(i.missing_positive)notes.unshift('Live value missing · independent source reports '+i.observed);
-    if(i.impact)notes.push('Live minus independent points · standard '+fmt(i.impact.base)+' · Power '+fmt(i.impact.power)+' · prediction bonuses '+fmt(i.impact.bonus)+' / '+fmt(i.impact.power_bonus));
+    if(i.impact)notes.push('Change from live to independent · standard '+fmt(-i.impact.base)+' · Power '+fmt(-i.impact.power)+' · prediction bonuses '+fmt(-i.impact.bonus)+' / '+fmt(-i.impact.power_bonus));
     const current=i.override;
     if(current?.source==='legacy:unknown')notes.unshift('Protected pre-upgrade value · original source unknown');
     if(current?.reason)notes.push('Approval reason: '+current.reason);
@@ -754,7 +809,7 @@ loadAdmin=async function(){
  await beforeReview();
  if(page!=='Commissioner'||!adminKey||!$('statFields')||$('statReview'))return;
  $('adminBody').insertAdjacentHTML('afterbegin',`<div id="statReview" class="panel">
- <h2>Statistics review</h2><strong role="status"></strong>
+ <h2>Statistics review</h2><button type="button" onclick="$('gamePublicationPanel').scrollIntoView()">Go to Game Publication</button><strong role="status"></strong>
  <p>Enter the verified total once. Multiple reports can describe the same play. Use Stat correction to add a missed event. Missing and retained values require verification.</p>
  <select aria-label="Review filter"><option value="pending">Outstanding</option><option value="grouped">Grouped player checks</option><option value="td">Touchdowns</option><option value="active">Active overrides</option></select>
  <input type="search" placeholder="Player, game or statistic" aria-label="Search reviews">
