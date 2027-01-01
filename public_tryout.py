@@ -1,5 +1,6 @@
 """Public, read-only roster exercise. Never connect to the competition database."""
 from practice_field import current_roster
+from scoring import new_season_rules
 import gzip
 import json
 import logging
@@ -22,6 +23,7 @@ def page():
             raise ValueError('Missing roster boundary')
         shared.append(code)
     return (ROOT/'tryout.html').read_text().replace('/* SHARED_STYLE */',style).replace(
+        '/* SEASON_POINTS */',json.dumps(new_season_rules('2026')['QB'])).replace(
         '/* SHARED_ROSTER */','\n'.join(shared)).encode()
 
 

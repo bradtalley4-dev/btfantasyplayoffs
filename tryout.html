@@ -15,10 +15,9 @@
 <header><div class="brand">BT’S FANTASY PLAYOFFS 2027<small>THE ULTIMATE POSTSEASON CHALLENGE</small></div></header>
 <main id="sample">
 <h1>Try the Roster Builder</h1>
-<div class="note"><strong>Practice Only · If the Playoffs Started Today</strong><br>Try the current 2026 playoff picture with seven teams from each conference. The field can change. Your picks stay on this page and disappear when you reload. You’ll get a separate private link for your official entry.</div>
+<div class="note"><strong>Practice Only</strong> · <a href="/try?view=rules" target="_blank" rel="noopener">Rules</a><br>Pick two (2) Super Bowl teams, four (4) Power Players. and twenty-eight (28) standard players.</div>
 <div id="field" hidden class="panel"><h2>Projected Playoff Teams</h2>
 <p id="afc"></p><p id="nfc"></p><small id="asOf"></small></div>
-<p>Pick two Super Bowl teams, four Power Players and 28 standard players. The 32-player tracker excludes your two team predictions. Roster statuses may change before kickoff. An asterisk marks incomplete stats.</p>
 <input type="hidden" id="year" value="2026">
 <div id="builder"><p role="status">Loading 2026 playoff contenders and scores…</p></div>
 </main>
@@ -69,13 +68,19 @@ async function loadPlayers(){
    $(c.toLowerCase()).textContent=c+' · '+teams.filter(t=>conf(t)===c).join(' · ');
   }
   $('field').hidden=false;
-  $('asOf').textContent='ESPN standings checked '+new Date(data.checked*1000).toLocaleString()+
-   ' · nflverse rosters from Week '+data.roster_week+' · Latest stats from Week '+data.stats_week+
-   '. Updates are checked every 30 minutes when the page is visited.';
+  $('asOf').textContent=new Date(data.checked*1000).toLocaleString()+' · Stats through Week '+data.stats_week;
   resetRoster();
  }catch{
   $('builder').innerHTML='<p role="alert">The practice roster is temporarily unavailable. Please try again in a minute.</p><button onclick="location.reload()">Retry</button>';
  }
 }
-loadPlayers();
+if(new URLSearchParams(location.search).get('view')==='rules'){
+ document.title='Rules | BT’s Fantasy Playoffs 2027';
+ $('sample').innerHTML='<h1>Rules</h1>'+competitionRules();
+ const points=/* SEASON_POINTS */;
+ $('forcedRule').hidden=!('def_fumbles_forced' in points);
+ $('seasonRules').innerHTML=scoringTable(null,false,points);
+}else{
+ loadPlayers();
+}
 </script></html>

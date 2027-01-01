@@ -34,6 +34,9 @@ def test_public_practice_boundary(monkeypatch,tmp_path):
         try:
             code,html=request('/try?source=jan5')
             assert code==200 and 'rosterFields' in html
+            assert 'Pick two (2) Super Bowl teams, four (4) Power Players. and twenty-eight (28) standard players.' in html
+            assert 'href="/try?view=rules" target="_blank" rel="noopener"' in html
+            assert 'Injury Insurance' in html and '/* SEASON_POINTS */' not in html
             code,body=request("/try/players?full=1")
             snapshot=json.loads(body)
             assert code==200 and snapshot["stats_week"]==17 and len(snapshot["players"])==98

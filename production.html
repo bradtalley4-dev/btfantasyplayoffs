@@ -256,6 +256,7 @@ async function submitOfficial(){let y=$('year').value,d=draft(y);if(!official||o
 if(inviteToken&&location.protocol.startsWith('http'))api('/api/me').then(d=>{official=d;if(practicing)$('practiceNotice').textContent+=' · '+d.name;return Promise.all([refreshSeasons(),d.submitted?Promise.resolve({picks:{},pred:{},revision:0}):api('/api/draft')]).then(([_,saved])=>{$('year').value=d.season;drafts[d.season]={name:d.name,picks:saved.picks,pred:saved.pred};draftRevision=saved.revision;draftStatus=saved.revision?'Saved draft recovered.':'No saved draft yet.';go('Submit entry')})}).catch(e=>alert(e.message));
 
 // Official data is never replaced with demonstration entries on HTTP.
+/* ROSTER_START */
 function competitionRules(){
  return `<h2>Selection Rules</h2>
  <section class="panel">
@@ -307,6 +308,7 @@ function scoringTable(rules,opponentOnly,preview){
  });
  return table(['Statistic','Points'],rows);
 }
+/* ROSTER_END */
 const demoRender=render;
 let requestVersion=0;
 render=function(){
