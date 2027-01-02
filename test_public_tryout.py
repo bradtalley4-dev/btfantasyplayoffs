@@ -35,7 +35,10 @@ def test_public_practice_boundary(monkeypatch,tmp_path):
             code,html=request('/try?source=jan5')
             assert code==200 and 'rosterFields' in html
             assert 'Pick two (2) Super Bowl teams, four (4) Power Players. and twenty-eight (28) standard players.' in html
-            assert 'href="/try?view=rules" target="_blank" rel="noopener"' in html
+            for url in ('/rules','/signup','/try?view=rules'):
+                assert request(url)[0]==200
+            assert 'href="/rules">Rules' in html and 'href="/signup">Sign Up' in html
+            assert 'href="https://btforms.fillout.com/ffp27"' in html
             assert 'Injury Insurance' in html and '/* SEASON_POINTS */' not in html
             code,body=request("/try/players?full=1")
             snapshot=json.loads(body)
@@ -56,7 +59,7 @@ def test_public_practice_boundary(monkeypatch,tmp_path):
             assert details['BUFQB']['weekly'][0]['points']==2
             for url in ('/','/try/other','/api/seasons','/practice/api/draft'):
                 assert request(url)[0]==401
-            for url in ('/try','/try/players','/try/weekly','/api/submit','/api/draft'):
+            for url in ('/rules','/signup','/try','/try/players','/try/weekly','/api/submit','/api/draft'):
                 assert request(url,'POST')[0]==401
             monkeypatch.setenv('BT_MODE','production')
             assert request('/try')[0]==401

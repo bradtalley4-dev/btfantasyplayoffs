@@ -11,15 +11,35 @@
 #summary{scroll-margin-top:76px}
 #summary li{line-height:1.6}
 #sample h1{font-size:clamp(24px,4vw,34px)}
+#trialNav{justify-content:center;padding:8px 4px}
+#trialNav a{display:flex;align-items:center;min-height:44px;padding:0 clamp(7px,2vw,20px);font-weight:650;font-size:clamp(13px,3.6vw,16px);color:#102641;text-decoration:none;border-radius:6px;text-align:center}
+#trialNav a:hover{background:#edf1f6}
+#trialNav a[aria-current]{background:#102641;color:white}
+#signup{max-width:800px;margin:auto}
+#signup iframe{width:100%;height:85vh;border:0;background:white;border-radius:10px}
 </style>
 <header><div class="brand">BT’S FANTASY PLAYOFFS 2027<small>THE ULTIMATE POSTSEASON CHALLENGE</small></div></header>
+<nav id="trialNav" aria-label="Playoffs">
+<a href="/rules">Rules</a>
+<a href="/try">Sample Entry Form</a>
+<a href="/signup">Sign Up</a>
+</nav>
 <main id="sample">
+<div id="rules" hidden></div>
+<div id="signup" hidden>
+<h1>Sign Up</h1>
+<p>Sign up to receive your invitation link on January 10, 2027, once the playoff teams are set.</p>
+<p><a id="formLink" href="https://btforms.fillout.com/ffp27" target="_blank" rel="noopener">Open the form in a new tab</a></p>
+<iframe title="Sign up for a playoff invitation" referrerpolicy="no-referrer"></iframe>
+</div>
+<div id="try" hidden>
 <h1>Try the Roster Builder</h1>
-<div class="note"><strong>Practice Only</strong> · <a href="/try?view=rules" target="_blank" rel="noopener">Rules</a><br>Pick two (2) Super Bowl teams, four (4) Power Players. and twenty-eight (28) standard players.</div>
+<div class="note"><strong>Practice Only</strong><br>Pick two (2) Super Bowl teams, four (4) Power Players. and twenty-eight (28) standard players.</div>
 <div id="field" hidden class="panel"><h2>Projected Playoff Teams</h2>
 <p id="afc"></p><p id="nfc"></p><small id="asOf"></small></div>
 <input type="hidden" id="year" value="2026">
 <div id="builder"><p role="status">Loading 2026 playoff contenders and scores…</p></div>
+</div>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -74,13 +94,41 @@ async function loadPlayers(){
   $('builder').innerHTML='<p role="alert">The practice roster is temporarily unavailable. Please try again in a minute.</p><button onclick="location.reload()">Retry</button>';
  }
 }
-if(new URLSearchParams(location.search).get('view')==='rules'){
- document.title='Rules | BT’s Fantasy Playoffs 2027';
- $('sample').innerHTML='<h1>Rules</h1>'+competitionRules();
- const points=/* SEASON_POINTS */;
- $('forcedRule').hidden=!('def_fumbles_forced' in points);
- $('seasonRules').innerHTML=scoringTable(null,false,points);
-}else{
- loadPlayers();
+/* Keep both the roster and the form mounted while visitors switch pages. */
+let rosterStarted=false;
+function showPage(){
+ const legacyRules=location.pathname.startsWith('/try') && new URLSearchParams(location.search).get('view')==='rules';
+ const path=legacyRules?'/rules':location.pathname.replace(/\/$/,'');
+ for(const link of $('trialNav').children){
+  const active=link.pathname===path;
+  $(link.pathname.slice(1)).hidden=!active;
+  if(active){
+   link.setAttribute('aria-current','page');
+   document.title=link.textContent+' | BT’s Fantasy Playoffs 2027';
+  }else link.removeAttribute('aria-current');
+ }
+ if(path==='/rules' && !$('seasonRules')){
+  $('rules').innerHTML='<h1>Rules</h1>'+competitionRules();
+  const points=/* SEASON_POINTS */;
+  $('forcedRule').hidden=!('def_fumbles_forced' in points);
+  $('seasonRules').innerHTML=scoringTable(null,false,points);
+ }else if(path==='/signup'){
+  const frame=$('signup').querySelector('iframe');
+  if(!frame.hasAttribute('src'))frame.src=$('formLink').href;
+ }else if(path==='/try' && !rosterStarted){
+  rosterStarted=true;
+  loadPlayers();
+ }
 }
+$('trialNav').addEventListener('click',event=>{
+ const link=event.target.closest('a');
+ if(!link||event.button||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+ event.preventDefault();
+ if(link.hasAttribute('aria-current'))return;
+ history.pushState(null,'',link.pathname);
+ showPage();
+ window.scrollTo(0,0);
+});
+window.addEventListener('popstate',showPage);
+showPage();
 </script></html>

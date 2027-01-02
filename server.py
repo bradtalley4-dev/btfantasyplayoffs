@@ -98,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
    return
   # Only these read-only staging resources are public. Private routes still require auth.
   if (not post and not DEMO and os.getenv('BT_MODE','staging')=='staging'
-      and self.path.partition('?')[0] in ('/try','/try/','/try/players','/try/weekly')):
+      and self.path.partition('?')[0] in ('/rules','/signup','/try','/try/','/try/players','/try/weekly')):
    import public_tryout
    if self.path.partition('?')[0]=='/try/weekly' or self.path=='/try/players?full=1':
     code,data=public_tryout.roster.get('snapshot' if self.path=='/try/players?full=1' else 'weekly')
@@ -120,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
    b=public_tryout.page()
    self.send_response(200)
    self.send_header('Content-Type','text/html; charset=utf-8')
-   self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'")
+   self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-src https://btforms.fillout.com; form-action 'none'; base-uri 'none'")
    self.send_header('Content-Length',str(len(b)))
    self.end_headers()
    self.wfile.write(b)
