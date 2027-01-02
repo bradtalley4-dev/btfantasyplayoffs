@@ -17,15 +17,44 @@
 #trialNav a[aria-current]{background:#102641;color:white}
 #signup{max-width:800px;margin:auto}
 #signup iframe{width:100%;height:85vh;border:0;background:white;border-radius:10px}
+#winnings{max-width:800px;margin:auto}
+#winnings .panel{padding:0}
+#winnings th,#winnings td{text-align:center;padding:12px 3px}
+#winnings tbody th{background:transparent;text-transform:none;font-size:inherit;color:inherit}
+#winnings td{font-variant-numeric:tabular-nums}
+@media(max-width:480px){
+ #trialNav{display:grid;grid-template-columns:repeat(2,1fr)}
+ #trialNav a{justify-content:center}
+ #winnings table{font-size:14px;min-width:0}
+ #winnings thead th{font-size:11px;letter-spacing:0}
+}
 </style>
 <header><div class="brand">BT’S FANTASY PLAYOFFS 2027<small>THE ULTIMATE POSTSEASON CHALLENGE</small></div></header>
 <nav id="trialNav" aria-label="Playoffs">
 <a href="/rules">Rules</a>
+<a href="/winnings">Winnings</a>
 <a href="/try">Sample Entry Form</a>
 <a href="/signup">Sign Up</a>
 </nav>
 <main id="sample">
 <div id="rules" hidden></div>
+<div id="winnings" hidden>
+<h1>Winnings</h1>
+<p>The entry fee for this challenge is $25. There will be multiple weekly money winners and multiple cumulative winners, so there are plenty of opportunities to win your money back. The exact payouts will be determined by how many people enter. See below for a breakdown of what it would look like if we have fifty participants.</p>
+<div class="panel">
+<table aria-label="Example payouts for fifty participants">
+<thead><tr><th scope="col" aria-label="Place"></th><th scope="col" aria-label="Wild Card">WC</th><th scope="col" aria-label="Divisional">DIV</th><th scope="col" aria-label="Conference Championships">CONF</th><th scope="col" aria-label="Super Bowl">SB</th><th scope="col" aria-label="Overall">OVR</th></tr></thead>
+<tbody>
+<tr><th scope="row">1st</th><td>$50</td><td>$50</td><td>$50</td><td>$50</td><td>$250</td></tr>
+<tr><th scope="row">2nd</th><td>$25</td><td>$25</td><td>$25</td><td>$25</td><td>$125</td></tr>
+<tr><th scope="row">3rd</th><td>$25</td><td>$25</td><td>$25</td><td>$25</td><td>$100</td></tr>
+<tr><th scope="row">4th</th><td>$25</td><td>$25</td><td>$25</td><td>$25</td><td>$75</td></tr>
+<tr><th scope="row">5th</th><td>$25</td><td>$25</td><td>$25</td><td>$25</td><td>$50</td></tr>
+</tbody>
+</table>
+</div>
+<p><em>*Note: I will be removing a portion of entries to pay for site hosting and site maintenance. The estimated amount will be no more than $100.</em></p>
+</div>
 <div id="signup" hidden>
 <h1>Sign Up</h1>
 <p>Sign up to receive your invitation link on January 10, 2027, once the playoff teams are set.</p>

@@ -98,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
    return
   # Only these read-only staging resources are public. Private routes still require auth.
   if (not post and not DEMO and os.getenv('BT_MODE','staging')=='staging'
-      and self.path.partition('?')[0] in ('/rules','/signup','/try','/try/','/try/players','/try/weekly')):
+      and self.path.partition('?')[0] in ('/rules','/winnings','/signup','/try','/try/','/try/players','/try/weekly')):
    import public_tryout
    if self.path.partition('?')[0]=='/try/weekly' or self.path=='/try/players?full=1':
     code,data=public_tryout.roster.get('snapshot' if self.path=='/try/players?full=1' else 'weekly')
